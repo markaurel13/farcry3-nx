@@ -88,6 +88,50 @@ jobs:
             -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DREXSDK_DIR="${{ github.workspace }}/sdk"
 
+      - name: Generate recompiled code & re-configure if fresh tree
+        run: |
+          if [ ! -f app/generated/sources.cmake ]; then
+            cmake --build app/out/pc --target renut_codegen -j$(nproc)
+            cmake -B app/out/pc -S app -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_CXX_COMPILER=clang++ \
+              -DCMAKE_C_FLAGS="-march=x86-64-v2" \
+              -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DBANJO_RENUT_RENDERER=OFF \
+              -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
+              -DPython3_EXECUTABLE=/usr/bin/python3 \
+              -DREXSDK_DIR="${{ github.workspace }}/sdk"
+          fi
+
+      - name: Ensure sub_83493B70 epilogue labels (loc_83494044/loc_83494048)
+        run: |
+          python3 - <<'PY'
+          import glob, re
+          for path in sorted(glob.glob("app/generated/renut_recomp.*.cpp")):
+              txt = open(path, "r", encoding="utf-8").read()
+              if "goto loc_83494048;" in txt and "loc_83494048:" not in txt:
+                  m = re.search(r"DEFINE_REX_FUNC\(sub_83493B70\)\s*\{.*?\n\}", txt, re.S)
+                  if m:
+                      block = m.group(0)
+                      epilogue = (
+                          "\treturn;\n"
+                          "loc_83494044:\n"
+                          "\tREX_STORE_D_U8(r21.u32, 0, r19.u8);\n"
+                          "loc_83494048:\n"
+                          "\tctx.r1.s64 = ctx.r1.s64 + 656;\n"
+                          "\tf30.u64 = REX_LOAD_D_U64(ctx.r1.u32, -128);\n"
+                          "\tf31.u64 = REX_LOAD_D_U64(ctx.r1.u32, -120);\n"
+                          "\treturn;\n}"
+                      )
+                      new_block = block[:-1] + epilogue
+                      txt = txt[:m.start()] + new_block + txt[m.end():]
+                      open(path, "w", encoding="utf-8").write(txt)
+                      print(f"Patched sub_83493B70 epilogue in {path}")
+          PY
+
       - name: Build renut + librexruntime.so
         run: |
           cmake --build app/out/pc --target renut -j$(nproc)

@@ -43,11 +43,14 @@ jobs:
           mkdir -p app/assets out
           if [ -f app/assets/default.xex ]; then
             echo "Found app/assets/default.xex in repo."
+          elif [ -f assets/game_root/default.xex ]; then
+            echo "Found assets/game_root/default.xex; copying to app/assets/default.xex..."
+            cp assets/game_root/default.xex app/assets/default.xex
           elif gh release view xex-assets >/dev/null 2>&1; then
             echo "Downloading default.xex from private release 'xex-assets'..."
             gh release download xex-assets -p "default.xex" -D app/assets
           else
-            echo "::error::app/assets/default.xex not found! In a private repo, either run 'git add -f app/assets/default.xex' or upload default.xex to a private GitHub Release tagged 'xex-assets'."
+            echo "::error::default.xex not found! In a private repo, run 'git add -f assets/game_root/default.xex' or upload default.xex to a private GitHub Release tagged 'xex-assets'."
             exit 1
           fi
 

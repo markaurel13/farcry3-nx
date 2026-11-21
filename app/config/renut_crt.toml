@@ -1,0 +1,9 @@
+# fc3-nx: XAPI fiber functions hooked to the SDK's host fibers (sdk/src/kernel/crt/threading.cpp).
+# Recompiled code cannot swap the guest stack in place; without these hooks, SwitchToFiber (0x8362B300 -> 0x8363CE50)
+# returns to its C++ caller with a mismatched r1 mirror and never switches fibers, deadlocking Core_0 - Thread 0.
+[rexcrt]
+ConvertThreadToFiber = 0x8362B0E0
+ConvertFiberToThread = 0x8362B170
+CreateFiber = 0x8362B1C0
+DeleteFiber = 0x8362B2A0
+SwitchToFiber = 0x8362B300

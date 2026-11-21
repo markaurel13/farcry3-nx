@@ -1,0 +1,138 @@
+name: Build FC3-NX (Cloud)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_switch:
+        description: 'Also build Nintendo Switch NRO (Stage 2+)'
+        required: false
+        default: 'false'
+        type: boolean
+      clean_codegen:
+        description: 'Force clean rexglue codegen (ignore generated cache)'
+        required: false
+        default: 'false'
+        type: boolean
+
+jobs:
+  pc-linux:
+    name: Build PC Linux (Stage 1)
+    runs-on: ubuntu-latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang lld ninja-build cmake pkg-config ccache \
+            libx11-xcb-dev libwayland-dev libxkbcommon-dev \
+            libvulkan-dev libasound2-dev libpulse-dev \
+            python3 python3-xxhash python3-pil
+
+      - name: Prepare default.xex (from private repo or private Release asset)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p app/assets out
+          if [ -f app/assets/default.xex ]; then
+            echo "Found app/assets/default.xex in repo."
+          elif gh release view xex-assets >/dev/null 2>&1; then
+            echo "Downloading default.xex from private release 'xex-assets'..."
+            gh release download xex-assets -p "default.xex" -D app/assets
+          else
+            echo "::error::app/assets/default.xex not found! In a private repo, either run 'git add -f app/assets/default.xex' or upload default.xex to a private GitHub Release tagged 'xex-assets'."
+            exit 1
+          fi
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-pc-${{ runner.os }}-${{ hashFiles('sdk/CMakeLists.txt', 'app/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-pc-${{ runner.os }}-${{ hashFiles('sdk/CMakeLists.txt', 'app/CMakeLists.txt') }}-
+            ccache-pc-${{ runner.os }}-
+
+      - name: Cache generated code
+        if: ${{ inputs.clean_codegen != true }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/generated
+            out/renut_image.bin
+          key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
+
+      - name: Configure CMake (Linux PC)
+        run: |
+          cmake -B app/out/pc -S app -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DREXSDK_DIR="${{ github.workspace }}/sdk"
+
+      - name: Build renut + librexruntime.so
+        run: |
+          cmake --build app/out/pc --target renut -j$(nproc)
+          ccache -s || true
+
+      - name: Upload PC Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fc3-pc-linux
+          path: |
+            app/out/pc/renut
+            sdk/out/linux-amd64/librexruntime.so
+            out/renut_image.bin
+          if-no-files-found: error
+
+  switch-nro:
+    name: Build Switch NRO (Stage 2+)
+    if: ${{ inputs.build_switch == true }}
+    needs: pc-linux
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download generated code & image from pc-linux
+        uses: actions/download-artifact@v4
+        with:
+          name: fc3-pc-linux
+          path: out_pc
+
+      - name: Restore generated cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/generated
+            out/renut_image.bin
+          key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
+
+      - name: Configure & Build Switch NRO
+        run: |
+          source /etc/profile.d/devkit-env.sh || true
+          cmake -B app/out/switch -S app -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DREXSDK_DIR="${{ github.workspace }}/sdk"
+          cmake --build app/out/switch -j$(nproc)
+
+      - name: Upload Switch NRO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fc3-switch-nro
+          path: |
+            app/out/switch/*.nro
+          if-no-files-found: warn

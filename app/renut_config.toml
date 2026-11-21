@@ -1,0 +1,44 @@
+# fc3-nx (Far Cry 3, title 5553088C, XDK 2012) - ReXGlue codegen configuration.
+# Keeps the internal target name "renut" (generated/renut_*.h, renut / renut_recomp targets)
+# so CMake, post-codegen passes, and the Renut/Deko3D renderer glue work unchanged.
+
+includes = [
+"config/renut_funcs.toml",
+"config/renut_hooks.toml",
+"config/renut_crt.toml",
+"overrides.toml",
+]
+
+# Universal optimised codegen keys from renut_nx_ultimate_base:
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+
+# Register diet keys (verified per game in Stage 1 with read_before_write.py & non_argument_audit.py):
+non_volatile_as_local = true
+non_volatile_as_local_keep = ["v64-v127"]
+elide_lr_stores = true
+non_argument_as_local = true
+non_argument_as_local_keep = []
+
+# Note: setjmp_address (0x83615650) and longjmp_address (0x83615920) for Far Cry 3 are in overrides.toml.
+
+project_name = "renut"
+file_path = "assets/default.xex"
+out_directory_path = "generated"
+
+[functions]

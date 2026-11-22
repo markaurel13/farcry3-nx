@@ -74,7 +74,9 @@
     X(TexCoord,  9, 21) \
     X(TexCoord, 10, 22) \
     RENUT_VERTEX_INPUTS_23_27(X) \
-    X(Tangent,   1, 28)  /* rr6-nx (23 there) */
+    X(Tangent,   1, 28)  /* rr6-nx (23 there) */ \
+    X(Fog,       0, 29)  /* fc3-nx */ \
+    X(PointSize, 0, 30)  /* fc3-nx */
 
 // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
 #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)

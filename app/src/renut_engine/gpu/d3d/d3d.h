@@ -300,7 +300,7 @@ constexpr u32 kDeviceOffsetCommandBuffer = 13760;  // fc3-nx: 13492->13760
 // The leading part of the device the draw, clear and resolve paths read (up
 // to and including kDeviceOffsetPredication); a copy of it stands in for the
 // device when a recorded command buffer is replayed.
-constexpr u32 kDeviceSnapshotSize = 0x3328;  // fc3-nx: 0x31A0->0x3328
+constexpr u32 kDeviceSnapshotSize = 0x3360;  // fc3-nx: 0x31A0->0x3360 (32-byte last chunk)
 static_assert(kDeviceOffsetVertexShader + 4 <= kDeviceSnapshotSize);
 static_assert(kDeviceOffsetPredication + 4 <= kDeviceSnapshotSize);
 // m_pRing the inline end of BeginVertices / BeginIndexedVertices restores.

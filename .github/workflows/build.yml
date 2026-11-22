@@ -37,6 +37,17 @@ jobs:
             libvulkan-dev libasound2-dev libpulse-dev \
             python3 python3-xxhash python3-pil
 
+      - name: Install DXC Linux binaries for XenosRecomp
+        run: |
+          mkdir -p app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64 \
+                   app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64
+          curl -sL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz -o /tmp/dxc.tar.gz
+          tar -xzf /tmp/dxc.tar.gz -C /tmp ./lib/libdxcompiler.so ./bin/dxc
+          mv /tmp/lib/libdxcompiler.so app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64/libdxcompiler.so
+          mv /tmp/bin/dxc app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux
+          chmod +x app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux
+          rm -rf /tmp/dxc.tar.gz /tmp/lib /tmp/bin
+
       - name: Prepare default.xex (from private repo or private Release asset)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

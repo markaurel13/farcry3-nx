@@ -19,7 +19,7 @@ on:
 jobs:
   pc-linux:
     name: Build PC Linux (Stage 1)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       REXGLUE_DUMP_IMAGE: ${{ github.workspace }}/out/renut_image.bin
@@ -104,6 +104,10 @@ jobs:
               -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
               -DPython3_EXECUTABLE=/usr/bin/python3 \
               -DREXSDK_DIR="${{ github.workspace }}/sdk"
+          else
+            echo "Restored app/generated from cache; building rexglue and refreshing generated timestamps..."
+            cmake --build app/out/pc --target rexglue -j$(nproc)
+            touch app/generated/codegen.build.stamp app/generated/renut_pch.h app/generated/renut_recomp.*.cpp app/generated/sources.cmake
           fi
 
       - name: Ensure sub_83493B70 epilogue labels (loc_83494044/loc_83494048)

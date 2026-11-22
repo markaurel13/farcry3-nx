@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 8G
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
       REXGLUE_DUMP_IMAGE: ${{ github.workspace }}/out/renut_image.bin
 
     steps:
@@ -62,6 +64,7 @@ jobs:
           elif gh release view xex-assets >/dev/null 2>&1; then
             echo "Downloading default.xex from private release 'xex-assets'..."
             gh release download xex-assets -p "default.xex" -D app/assets
+            gh release download xex-assets -p "shadersobj.dat" -D app/assets || true
           else
             echo "::error::default.xex not found! In a private repo, run 'git add -f assets/game_root/default.xex' or upload default.xex to a private GitHub Release tagged 'xex-assets'."
             exit 1

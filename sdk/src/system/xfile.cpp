@@ -172,10 +172,6 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
                       buffer_guest_address, buffer_length);
           result = X_STATUS_ACCESS_VIOLATION;
         } else {
-          if (buffer_physical_heap && access == memory::PageAccess::kNoAccess) {
-            REXSYS_WARN("XFile::ReadInternal kNoAccess allowed (diag) buf={:#x} len={:#x} phys={:#x}",
-                        buffer_guest_address, buffer_length, phys_low);
-          }
           result = file_->ReadSync(
               std::span<uint8_t>(
                   buffer_physical_heap

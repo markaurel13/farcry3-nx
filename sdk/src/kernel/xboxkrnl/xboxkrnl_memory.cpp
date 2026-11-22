@@ -415,11 +415,6 @@ u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bit
     return 0;
   }
   REXKRNL_IMPORT_RESULT("MmAllocatePhysicalMemoryEx", "addr={:#x}", base_address);
-  if ((base_address >= 0xf9000000 && base_address < 0xf9200000) ||
-      (base_address >= 0xb9000000 && base_address < 0xb9200000)) {
-    REXKRNL_WARN("DIAG MmAllocatePhysicalMemoryEx -> {:#x} size={:#x} protect={:#x} range={:#x}-{:#x}",
-                 base_address, uint32_t(region_size), uint32_t(protect_bits), heap_min_addr, heap_max_addr);
-  }
 
   return base_address;
 }
@@ -431,10 +426,6 @@ u32 MmAllocatePhysicalMemory_entry(u32 flags, u32 region_size, u32 protect_bits)
 void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
   REXKRNL_IMPORT_TRACE("MmFreePhysicalMemory", "type={:#x} addr={:#x}", (uint32_t)type,
                        (uint32_t)base_address);
-  if ((base_address >= 0xf9000000 && base_address < 0xf9200000) ||
-      (base_address >= 0xb9000000 && base_address < 0xb9200000)) {
-    REXKRNL_WARN("DIAG MmFreePhysicalMemory({:#x})", (uint32_t)base_address);
-  }
 
   assert_true((base_address & 0x1F) == 0);
 

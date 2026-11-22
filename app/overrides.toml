@@ -554,3 +554,14 @@ longjmp_address = 0x83615920
 "0x83D37E68" = { }  # 4 instructions, built at 0x83D3F3C8
 "0x83D39FF0" = { }  # 29 instructions, built at 0x83D3F33C
 "0x83D44640" = { }  # 18 instructions, pointer at 0x8222F33C
+
+# Disable Xbox 360 sparse texture-tail sub-allocation (sub_824083C0).
+# On Xbox 360, sub_82408898 builds the free-chunk bitmask at 0x9000..0xEFFF while
+# sub_82408660 writes the 0x6000 sparse tail at 0xA000..0xFFFF, causing engine heap
+# objects (e.g. StormNetworkThr at 0xf902a468) to be overwritten by 256x256 DXT1
+# texture uploads at ~24s. Returning 0 forces full clean texture allocations.
+[[midasm_hook]]
+name = "fc3_disable_sparse_tex_tail"
+address = 0x824083C0
+registers = ["r3"]
+return = true

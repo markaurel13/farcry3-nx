@@ -5,6 +5,7 @@
 // Each comes back with its own file once it has been moved to Beautiful Katamari's functions (docs/katamari-notes.md).
 
 #include <rex/cvar.h>
+#include <rex/ppc.h>
 
 #include <atomic>
 #include <chrono>
@@ -149,3 +150,9 @@ std::atomic<uint64_t> g_banjo_game_frames{0};
 // renut_engine/cvar_menu.cpp's toml writer (N&B's in-game settings menu, not built): the keyboard controls dialog
 // calls it after a rebind. Not written here: the toml a test or the user wrote stays as it is.
 void RenutSaveConfig() {}
+
+// Called at entry to sub_824083C0 (midasm_hook in app/overrides.toml) to disable sparse texture-tail
+// packing (0x9000..0xEFFF mask vs 0xA000..0xFFFF write collision that corrupts live heap objects at ~24s).
+void fc3_disable_sparse_tex_tail(PPCRegister& r3) {
+  r3.s64 = 0;
+}

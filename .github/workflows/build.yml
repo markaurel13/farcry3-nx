@@ -61,6 +61,10 @@ jobs:
           elif [ -f assets/game_root/default.xex ]; then
             echo "Found assets/game_root/default.xex; copying to app/assets/default.xex..."
             cp assets/game_root/default.xex app/assets/default.xex
+            if [ -f assets/game_root/shadersobj.dat ]; then
+              echo "Found assets/game_root/shadersobj.dat; copying to app/assets/shadersobj.dat..."
+              cp assets/game_root/shadersobj.dat app/assets/shadersobj.dat
+            fi
           elif gh release view xex-assets >/dev/null 2>&1; then
             echo "Downloading default.xex from private release 'xex-assets'..."
             gh release download xex-assets -p "default.xex" -D app/assets

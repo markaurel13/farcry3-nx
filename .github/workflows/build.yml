@@ -83,7 +83,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DBANJO_RENUT_RENDERER=OFF \
+            -DBANJO_RENUT_RENDERER=ON \
             -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
             -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DREXSDK_DIR="${{ github.workspace }}/sdk"
@@ -100,7 +100,7 @@ jobs:
               -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-              -DBANJO_RENUT_RENDERER=OFF \
+              -DBANJO_RENUT_RENDERER=ON \
               -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
               -DPython3_EXECUTABLE=/usr/bin/python3 \
               -DREXSDK_DIR="${{ github.workspace }}/sdk"
@@ -135,6 +135,11 @@ jobs:
                       open(path, "w", encoding="utf-8").write(txt)
                       print(f"Patched sub_83493B70 epilogue in {path}")
           PY
+
+      - name: Update direct calls for reNut hooks
+        run: |
+          python3 tools/direct_calls.py --redo
+          python3 tools/direct_calls.py --check
 
       - name: Build renut + librexruntime.so
         run: |

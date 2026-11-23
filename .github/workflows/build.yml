@@ -99,12 +99,13 @@ jobs:
             -DCMAKE_C_COMPILER=clang-20 \
             -DCMAKE_CXX_COMPILER=clang++-20 \
             -DCMAKE_C_FLAGS="-march=x86-64-v2" \
-            -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
+            -DCMAKE_CXX_FLAGS="-march=x86-64-v2 -Xclang -fno-pch-timestamp" \
             -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-20" \
             -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld-20" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DBANJO_RENUT_RENDERER=ON \
+            -DREXGLUE_RECOMP_DEBUG_INFO=none \
             -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
             -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DREXSDK_DIR="${{ github.workspace }}/sdk"
@@ -118,19 +119,20 @@ jobs:
               -DCMAKE_C_COMPILER=clang-20 \
               -DCMAKE_CXX_COMPILER=clang++-20 \
               -DCMAKE_C_FLAGS="-march=x86-64-v2" \
-              -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
+              -DCMAKE_CXX_FLAGS="-march=x86-64-v2 -Xclang -fno-pch-timestamp" \
               -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-20" \
               -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld-20" \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DBANJO_RENUT_RENDERER=ON \
+              -DREXGLUE_RECOMP_DEBUG_INFO=none \
               -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
               -DPython3_EXECUTABLE=/usr/bin/python3 \
               -DREXSDK_DIR="${{ github.workspace }}/sdk"
           else
             echo "Restored app/generated from cache; building rexglue and refreshing generated timestamps..."
             cmake --build app/out/pc --target rexglue -j$(nproc)
-            touch app/generated/codegen.build.stamp app/generated/renut_pch.h app/generated/renut_recomp.*.cpp app/generated/sources.cmake
+            touch app/generated/codegen.build.stamp
           fi
 
       - name: Ensure sub_83493B70 epilogue labels (loc_83494044/loc_83494048)

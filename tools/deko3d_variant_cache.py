@@ -21,13 +21,16 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
+_UAM_DIR = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build')
+UAM = next((p for p in (os.path.join(_UAM_DIR, 'uam'), os.path.join(_UAM_DIR, 'uam.exe')) if os.path.isfile(p)),
+           shutil.which('uam') or os.path.join(_UAM_DIR, 'uam'))
 TAG = b'uam110-sw8-bnx4\0'  # banjo_renut_deko3d.cpp kCacheTag (16 bytes with its terminator)
 DEFINE_RE = re.compile(r'#define SPIRV_CROSS_CONSTANT_ID_(\d+) (\S+)')
 

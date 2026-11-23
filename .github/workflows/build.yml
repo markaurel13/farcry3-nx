@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y \
-            clang-20 lld-20 libstdc++-14-dev ninja-build cmake pkg-config ccache glslang-tools \
+            clang-20 lld-20 libstdc++-14-dev ninja-build cmake pkg-config ccache glslang-tools zstd \
             libx11-xcb-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxfixes-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
             libvulkan-dev libasound2-dev libpulse-dev \
@@ -190,8 +190,36 @@ jobs:
 
       - name: Build renut + librexruntime.so
         run: |
+          if [ "${{ inputs.build_switch }}" = "true" ]; then
+            mkdir -p out/deko3d_shaders/spirv
+            export BANJO_DEKO3D_SPIRV_DIR="${{ github.workspace }}/out/deko3d_shaders/spirv"
+          fi
           cmake --build app/out/pc --target renut -j$(nproc)
           ccache -s || true
+
+      - name: Prepare Switch deko3d shaders & host tools
+        if: ${{ inputs.build_switch == true }}
+        run: |
+          if [ ! -d out/deko3d_tools/SPIRV-Cross ]; then
+            git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross.git out/deko3d_tools/SPIRV-Cross
+          fi
+          bash tools/deko3d_build_tools.sh out/deko3d_tools/SPIRV-Cross
+          python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs $(nproc)
+          python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs $(nproc)
+          python3 tools/deko3d_shader_package.py --glsl out/deko3d_shaders/glsl_opt --out app/out/renut_switch
+          python3 tools/renut_switch_shader_cache.py --pc app/out/pc
+
+      - name: Upload Switch prep artifact
+        if: ${{ inputs.build_switch == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fc3-switch-prep
+          path: |
+            out/deko3d_tools/spirv-cross-build/spirv-cross
+            out/deko3d_tools/uam-build/uam
+            app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/
+            app/out/renut_switch/
+          if-no-files-found: error
 
       - name: Upload PC Linux artifacts
         uses: actions/upload-artifact@v4
@@ -229,19 +257,32 @@ jobs:
             out/renut_image.bin
           key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
 
+      - name: Download Switch prep (tools + deko3d shader cache)
+        uses: actions/download-artifact@v4
+        with:
+          name: fc3-switch-prep
+          path: .
+
       - name: Configure & Build Switch NRO
         run: |
           source /etc/profile.d/devkit-env.sh || true
+          command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)
+          chmod +x out/deko3d_tools/spirv-cross-build/spirv-cross \
+                   out/deko3d_tools/uam-build/uam \
+                   app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux
           cmake -B app/out/switch -S app -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
             -DREXSDK_DIR="${{ github.workspace }}/sdk"
           cmake --build app/out/switch -j$(nproc)
+          mkdir -p out/switch_sd/switch/fc3-nx
+          cp app/out/switch/*.nro out/switch_sd/switch/fc3-nx/
+          cp app/fc3_switch.toml out/switch_sd/switch/fc3-nx/fc3.toml
 
       - name: Upload Switch NRO artifact
         uses: actions/upload-artifact@v4
         with:
           name: fc3-switch-nro
           path: |
-            app/out/switch/*.nro
-          if-no-files-found: warn
+            out/switch_sd/switch/fc3-nx/
+          if-no-files-found: error

@@ -13,6 +13,7 @@ import collections
 import concurrent.futures
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -20,8 +21,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deko3d_glsl  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPIRV_CROSS = os.path.join(ROOT, 'out', 'deko3d_tools', 'spirv-cross-build', 'spirv-cross.exe')
-UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
+
+
+def _find_tool(rel_dir, name):
+    for cand in (os.path.join(ROOT, 'out', 'deko3d_tools', rel_dir, name),
+                 os.path.join(ROOT, 'out', 'deko3d_tools', rel_dir, name + '.exe')):
+        if os.path.isfile(cand):
+            return cand
+    return shutil.which(name) or os.path.join(ROOT, 'out', 'deko3d_tools', rel_dir, name)
+
+
+SPIRV_CROSS = _find_tool('spirv-cross-build', 'spirv-cross')
+UAM = _find_tool('uam-build', 'uam')
 NO_UAM = False
 
 

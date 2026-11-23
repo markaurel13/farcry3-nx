@@ -17,12 +17,13 @@ Game data: the build tree and the SD card only.
 """
 import argparse
 import os
+import shutil
 import struct
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ZSTD = r'C:\devkitPro\msys2\usr\bin\zstd.exe'
+ZSTD = os.environ.get('ZSTD') or shutil.which('zstd') or r'C:\devkitPro\msys2\usr\bin\zstd.exe'
 
 
 def raw_frame_text(data, at, size):

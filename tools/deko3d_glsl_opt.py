@@ -16,6 +16,7 @@ take the output directory. Game data: the build tree only.
 import argparse
 import os
 import re
+import shutil
 import types
 import sys
 
@@ -3243,8 +3244,9 @@ def optimise(text, passes=DEFAULT, stage=None, name=None):
     return text
 
 
-UAM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'out', 'deko3d_tools', 'uam-build',
-                   'uam.exe')
+_UAM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'out', 'deko3d_tools', 'uam-build')
+UAM = next((p for p in (os.path.join(_UAM_DIR, 'uam'), os.path.join(_UAM_DIR, 'uam.exe')) if os.path.isfile(p)),
+           shutil.which('uam') or os.path.join(_UAM_DIR, 'uam'))
 
 
 def check_one(item):

@@ -11,7 +11,6 @@
 
 inline double cpuMS;
 inline double gpuMS;
-inline int flock;
 
 class FPSCounter {
 public:
@@ -54,6 +53,7 @@ public:
     }
 
     FPSManager* fpsManager = nullptr;
+    int frameCounter_ = 0;  // avoid global symbol name `flock` colliding with libc flock(2)
 
     // blur-nx (2026-11-18, #27): only while the counter shows.
     bool WantsFrame() const override { return fpsManager && fpsManager->showFPS; }
@@ -61,8 +61,8 @@ public:
     void OnDraw(ImGuiIO& io) override {
 
         //Limit draw to every 10 frames
-        if(flock > 120){ flock = 0;}
-        else{ flock++; }
+        if(frameCounter_ > 120){ frameCounter_ = 0;}
+        else{ frameCounter_++; }
 
         if (!fpsManager || !fpsManager->showFPS) return;
         if (!AppImGuiReady()) return;  // renut-ultimate (port 66)

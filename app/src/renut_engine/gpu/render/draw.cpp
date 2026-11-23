@@ -16780,6 +16780,17 @@ PresentImage FrontBufferImageLocked(u32 texture_va, const i32 scaler[4]) {
 PresentImage FrontBufferImageLocked(u32 texture_va) {
   PresentImage image;
   HostTexture *texture = FindHostTextureLocked(texture_va);
+  if ((!texture || !texture->texture || texture->slot == UINT32_MAX) && texture_va) {
+    // fc3-nx: Far Cry 3 resolves into a sibling D3DTexture (e.g. 0xf918be80/c0) sharing the
+    // same physical BasePage as the front buffer passed to D3DDevice_Swap (0xb0fc0270/330).
+    if (const auto *header = d3d::GuestPtr<const d3d::D3DBaseTexture>(texture_va)) {
+      const TextureFetch fetch = TextureFetch::FromHeader(header->Format);
+      u32 w = 0, h = 0, d = 0;
+      fetch.Size(w, h, d);
+      if (HostTexture *alias = FindFrontBufferByBasePageLocked(fetch.BasePage(), w, h))
+        texture = alias;
+    }
+  }
   if (!texture || !texture->texture || texture->slot == UINT32_MAX)
     return image;
   image.texture = texture->texture.get();

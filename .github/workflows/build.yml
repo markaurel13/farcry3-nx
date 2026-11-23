@@ -291,8 +291,7 @@ jobs:
         shell: bash
         run: |
           . /etc/profile.d/devkit-env.sh || true
-          git config --global --add safe.directory "${{ github.workspace }}"
-          git checkout -- app/generated/rexglue.cmake
+          git -c safe.directory='*' checkout -- app/generated/rexglue.cmake
           if [ -f app/generated/sources.cmake ]; then
             touch app/generated/codegen.build.stamp
           fi
@@ -304,7 +303,7 @@ jobs:
           cmake -B app/out/switch -S app -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DREXSDK_DIR="${{ github.workspace }}/sdk"
+            -DREXSDK_DIR="$(pwd)/sdk"
           cmake --build app/out/switch -j$(nproc)
           mkdir -p out/switch_sd/switch/fc3-nx
           cp app/out/switch/*.nro out/switch_sd/switch/fc3-nx/

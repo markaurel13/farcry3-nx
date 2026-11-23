@@ -278,12 +278,23 @@ public:
         // every built-in setting.
         paths.config_path = rex::filesystem::GetExecutableFolder() / "fc3.toml";
 #endif
+        const auto folder = rex::filesystem::GetExecutableFolder();
+        std::error_code ec;
         if (paths.game_data_root.empty()) {
-            const auto folder = rex::filesystem::GetExecutableFolder();
-            std::error_code ec;
             const auto extracted = folder / "game_root";
             if (!folder.empty() && std::filesystem::is_directory(extracted, ec)) {
                 paths.game_data_root = extracted;
+            }
+        }
+        if (paths.update_data_root.empty()) {
+            const auto update_beside_exe = folder / "update";
+            if (!folder.empty() && std::filesystem::is_regular_file(update_beside_exe / "patch.fat", ec)) {
+                paths.update_data_root = update_beside_exe;
+            } else if (!paths.game_data_root.empty()) {
+                const auto update_sibling = paths.game_data_root.parent_path() / "update";
+                if (std::filesystem::is_regular_file(update_sibling / "patch.fat", ec)) {
+                    paths.update_data_root = update_sibling;
+                }
             }
         }
         renut::dlc::SetUserDataRoot(paths.user_data_root);  // the folder the DLC installer checks for installed ones

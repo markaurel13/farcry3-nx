@@ -676,6 +676,53 @@ u32 CBlocker_Check_hook(u32 /*blocker*/) {
   return 0;
 }
 
+// XDK 2012 async 32-slot fence allocator (sub_83658318) and releaser (sub_83657F20)
+// using device+0x5F50..0x5F60. Without GPU PM4_MEM_WRITE clearing the slot mask,
+// call #33 spins forever on device+0x5F60 bit 63.
+u64 D3D_InsertAsyncFence_hook(u32 device_va, u32 n_res, u32 res_ptrs,
+                              u32 n_surf, u32 surf_ptrs, u32 flags) {
+  auto *bytes = GuestPtr<u8>(device_va);
+  if (!bytes)
+    return 0;
+  const u32 current_fence =
+      *reinterpret_cast<const be_u32 *>(bytes + d3d::kDeviceOffsetFenceTag);
+  u32 min_res_fence = 0;
+  if (n_res && res_ptrs) {
+    if (const auto *ptrs = GuestPtr<const be_u32>(res_ptrs)) {
+      for (u32 i = 0; i < n_res; ++i) {
+        if (const auto *res = GuestPtr<const be_u32>(u32(ptrs[i]))) {
+          const u32 f = u32(res[2]);
+          if (!min_res_fence || (f && int32_t(current_fence - f) < int32_t(current_fence - min_res_fence)))
+            min_res_fence = f;
+        }
+      }
+    }
+  }
+  u32 min_surf_fence = 0;
+  if (n_surf && surf_ptrs) {
+    if (const auto *ptrs = GuestPtr<const be_u32>(surf_ptrs)) {
+      for (u32 i = 0; i < n_surf; ++i) {
+        if (const auto *surf = GuestPtr<const be_u32>(u32(ptrs[i]))) {
+          const u32 f = u32(surf[3]);
+          if (!min_surf_fence || (f && int32_t(current_fence - f) < int32_t(current_fence - min_surf_fence)))
+            min_surf_fence = f;
+        }
+      }
+    }
+  }
+  if (!(flags & 4u) && (min_res_fence == current_fence || min_surf_fence == current_fence)) {
+    if (!*reinterpret_cast<const be_u32 *>(bytes + kDeviceOffsetInKickOff))
+      KickOff_hook(device_va);
+  }
+  const u32 fence_out =
+      *reinterpret_cast<const be_u32 *>(bytes + d3d::kDeviceOffsetFenceTag);
+  static std::atomic<u32> g_async_slot{0};
+  const u32 slot = g_async_slot.fetch_add(1, std::memory_order_relaxed) & 0x1Fu;
+  return (static_cast<u64>(slot) << 32) | fence_out;
+}
+
+void D3D_ReleaseAsyncFence_hook(u32 /*device_va*/, u64 /*fence*/) {}
+
 // ---------------------------------------------------------------------------
 // Command buffers
 // ---------------------------------------------------------------------------
@@ -1390,3 +1437,5 @@ BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_821F1A78, D3DDevice_RunCommandBuffer_hook);
 BANJO_RENUT_HOOK(sub_8365B868, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // katamari-nx: N&B sub_8225D370, D3D_CDevice_BlockOnFence: sig 0.55/0.32
 BANJO_RENUT_HOOK(sub_8365B548, CBlocker_Check_hook);  // D3D_CBlocker_Check  // katamari-nx: N&B sub_82634740, D3D_CBlocker_Check: sig 0.66/0.26
 BANJO_RENUT_HOOK(sub_8365CDD0, IsFencePending_hook);  // D3DDevice_IsFencePending  // katamari-nx: N&B sub_8225D468, D3DDevice_IsFencePending: sig 0.71/0.47
+BANJO_RENUT_HOOK(sub_83658318, D3D_InsertAsyncFence_hook);  // fc3-nx: XDK 2012 32-slot async fence allocator (avoids spin on device+0x5F60)
+BANJO_RENUT_HOOK(sub_83657F20, D3D_ReleaseAsyncFence_hook);  // fc3-nx: XDK 2012 async fence slot releaser

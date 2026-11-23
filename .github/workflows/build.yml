@@ -241,6 +241,7 @@ jobs:
         with:
           name: fc3-switch-prep
           path: |
+            app/generated/
             out/deko3d_tools/spirv-cross-build/spirv-cross
             out/deko3d_tools/uam-build/uam
             app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/
@@ -275,15 +276,7 @@ jobs:
           name: fc3-pc-linux
           path: out_pc
 
-      - name: Restore generated cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            app/generated
-            out/renut_image.bin
-          key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
-
-      - name: Download Switch prep (tools + deko3d shader cache)
+      - name: Download Switch prep (generated code + tools + deko3d shader cache)
         uses: actions/download-artifact@v4
         with:
           name: fc3-switch-prep

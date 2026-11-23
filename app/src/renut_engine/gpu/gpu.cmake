@@ -149,89 +149,91 @@ function(renut_xenos_shader_cache TARGET)
         set(recomp_dxil OFF)
     endif()
 
-    ExternalProject_Add(renut_xenos_recomp
-        SOURCE_DIR "${RENUT_XENOS_RECOMP_DIR}"
-        BINARY_DIR "${recomp_prefix}/build"
-        PREFIX "${recomp_prefix}"
-        CMAKE_ARGS
-            -DCMAKE_BUILD_TYPE=Release
-            -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-            -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-            -DXENOS_RECOMP_RENUT=ON
-            -DXENOS_RECOMP_DXIL=${recomp_dxil}
-            ${BANJO_RENUT_XENOS_RECOMP_ARGS}
-        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target XenosRecomp --config Release
-        INSTALL_COMMAND ""
-        BUILD_BYPRODUCTS "${recomp_exe}"
-        # Rebuild whenever its sources change (a no-op otherwise): the cache
-        # layout comes from it.
-        BUILD_ALWAYS ON
-        USES_TERMINAL_BUILD ON)
-
-    # 1. Dump, only when the dump directory does not exist yet (a fresh
-    # checkout): the dump reads gigabytes of bundles, and an existing
-    # directory is used as it is. Delete it to dump again.
-    set(dump_outputs "")
-    if(NOT EXISTS "${RENUT_SHADER_DUMP_DIR}")
-        if(NOT EXISTS "${RENUT_ASSETS_DIR}/default.xex")
-            message(FATAL_ERROR "No ${RENUT_ASSETS_DIR}/default.xex to dump shaders from: set "
-                                "RENUT_ASSETS_DIR to the game's assets directory")
-        endif()
-        set(dump_outputs "${RENUT_SHADER_DUMP_DIR}/manifest.csv")
-        add_custom_command(
-            OUTPUT ${dump_outputs}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/dump_shaders.py"
-                    --allow-problems --assets "${RENUT_ASSETS_DIR}" --out "${RENUT_SHADER_DUMP_DIR}"
-            COMMENT "Dumping Xenos shaders from ${RENUT_ASSETS_DIR} to ${RENUT_SHADER_DUMP_DIR}"
-            USES_TERMINAL VERBATIM)
-    endif()
-
-    # 2. Add the captures, then recompile; after the dump when there is one.
-    # The globs pick up the containers already there and new captures (a
-    # capture the dump directory already has changes nothing).
     set(cache_cpp "${RENUT_GPU_GEN_DIR}/shader_cache.cpp")
-    file(GLOB shader_inputs CONFIGURE_DEPENDS "${RENUT_SHADER_DUMP_DIR}/*.bin")
-    file(GLOB captured_inputs CONFIGURE_DEPENDS "${RENUT_SHADER_CAPTURE_DIR}/*.bin")
-    # banjo-nx (banjo_gpu_early_alpha, package 27): tools/renut_early_alpha.py between two runs of the translator: the
-    # first dumps the pixel shaders' HLSL (BANJO_HLSL_DUMP_ONLY), the pass gives the alpha-tested ones their early alpha
-    # copy (self-checked against the original), the second compiles them (BANJO_HLSL_OVERRIDE). The dumps are game
-    # data (build tree only). OFF: one run, as before.
-    option(BANJO_RENUT_EARLY_ALPHA "Early alpha copies in Renut's pixel shaders (tools/renut_early_alpha.py)" ON)
-    set(early_alpha_dir "${RENUT_GPU_GEN_DIR}/early_alpha_hlsl")
-    if(BANJO_RENUT_EARLY_ALPHA)
-        set(early_alpha_commands
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "${early_alpha_dir}"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${early_alpha_dir}"
-            COMMAND ${CMAKE_COMMAND} -E env BANJO_HLSL_DUMP_ONLY=1 "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}"
-                    "${RENUT_GPU_GEN_DIR}/early_alpha_pass1.cpp" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
-                    "${early_alpha_dir}"
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py" "${early_alpha_dir}")
-        set(early_alpha_env ${CMAKE_COMMAND} -E env "BANJO_HLSL_OVERRIDE=${early_alpha_dir}")
-        set(early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py"
-                                "${CMAKE_SOURCE_DIR}/../tools/early_alpha.py")
-    else()
-        set(early_alpha_commands)
-        set(early_alpha_env)
-        set(early_alpha_depends)
-    endif()
-    add_custom_command(
-        OUTPUT "${cache_cpp}"
-        COMMAND "${CMAKE_COMMAND}" "-DCAPTURE_DIR=${RENUT_SHADER_CAPTURE_DIR}"
-                "-DDUMP_DIR=${RENUT_SHADER_DUMP_DIR}"
-                -P "${CMAKE_SOURCE_DIR}/cmake/collect_captured_shaders.cmake"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}"
-        ${early_alpha_commands}
-        COMMAND ${early_alpha_env} "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}" "${cache_cpp}"
-                "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
-        DEPENDS renut_xenos_recomp "${recomp_exe}" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
-                "${CMAKE_SOURCE_DIR}/cmake/collect_captured_shaders.cmake"
-                ${dump_outputs} ${shader_inputs} ${captured_inputs} ${early_alpha_depends}
-        COMMENT "Recompiling Xenos shaders (RENUT_RECOMP) from ${RENUT_SHADER_DUMP_DIR}"
-        USES_TERMINAL VERBATIM)
+    if(NOT EXISTS "${cache_cpp}")
+        ExternalProject_Add(renut_xenos_recomp
+            SOURCE_DIR "${RENUT_XENOS_RECOMP_DIR}"
+            BINARY_DIR "${recomp_prefix}/build"
+            PREFIX "${recomp_prefix}"
+            CMAKE_ARGS
+                -DCMAKE_BUILD_TYPE=Release
+                -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+                -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DXENOS_RECOMP_RENUT=ON
+                -DXENOS_RECOMP_DXIL=${recomp_dxil}
+                ${BANJO_RENUT_XENOS_RECOMP_ARGS}
+            BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target XenosRecomp --config Release
+            INSTALL_COMMAND ""
+            BUILD_BYPRODUCTS "${recomp_exe}"
+            # Rebuild whenever its sources change (a no-op otherwise): the cache
+            # layout comes from it.
+            BUILD_ALWAYS ON
+            USES_TERMINAL_BUILD ON)
 
-    # 3. Compile into the executable.
-    add_custom_target(renut_shader_cache_gen DEPENDS "${cache_cpp}")
-    add_dependencies(${TARGET} renut_shader_cache_gen)
+        # 1. Dump, only when the dump directory does not exist yet (a fresh
+        # checkout): the dump reads gigabytes of bundles, and an existing
+        # directory is used as it is. Delete it to dump again.
+        set(dump_outputs "")
+        if(NOT EXISTS "${RENUT_SHADER_DUMP_DIR}")
+            if(NOT EXISTS "${RENUT_ASSETS_DIR}/default.xex")
+                message(FATAL_ERROR "No ${RENUT_ASSETS_DIR}/default.xex to dump shaders from: set "
+                                    "RENUT_ASSETS_DIR to the game's assets directory")
+            endif()
+            set(dump_outputs "${RENUT_SHADER_DUMP_DIR}/manifest.csv")
+            add_custom_command(
+                OUTPUT ${dump_outputs}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/dump_shaders.py"
+                        --allow-problems --assets "${RENUT_ASSETS_DIR}" --out "${RENUT_SHADER_DUMP_DIR}"
+                COMMENT "Dumping Xenos shaders from ${RENUT_ASSETS_DIR} to ${RENUT_SHADER_DUMP_DIR}"
+                USES_TERMINAL VERBATIM)
+        endif()
+
+        # 2. Add the captures, then recompile; after the dump when there is one.
+        # The globs pick up the containers already there and new captures (a
+        # capture the dump directory already has changes nothing).
+        file(GLOB shader_inputs CONFIGURE_DEPENDS "${RENUT_SHADER_DUMP_DIR}/*.bin")
+        file(GLOB captured_inputs CONFIGURE_DEPENDS "${RENUT_SHADER_CAPTURE_DIR}/*.bin")
+        # banjo-nx (banjo_gpu_early_alpha, package 27): tools/renut_early_alpha.py between two runs of the translator: the
+        # first dumps the pixel shaders' HLSL (BANJO_HLSL_DUMP_ONLY), the pass gives the alpha-tested ones their early alpha
+        # copy (self-checked against the original), the second compiles them (BANJO_HLSL_OVERRIDE). The dumps are game
+        # data (build tree only). OFF: one run, as before.
+        option(BANJO_RENUT_EARLY_ALPHA "Early alpha copies in Renut's pixel shaders (tools/renut_early_alpha.py)" ON)
+        set(early_alpha_dir "${RENUT_GPU_GEN_DIR}/early_alpha_hlsl")
+        if(BANJO_RENUT_EARLY_ALPHA)
+            set(early_alpha_commands
+                COMMAND ${CMAKE_COMMAND} -E rm -rf "${early_alpha_dir}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${early_alpha_dir}"
+                COMMAND ${CMAKE_COMMAND} -E env BANJO_HLSL_DUMP_ONLY=1 "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}"
+                        "${RENUT_GPU_GEN_DIR}/early_alpha_pass1.cpp" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
+                        "${early_alpha_dir}"
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py" "${early_alpha_dir}")
+            set(early_alpha_env ${CMAKE_COMMAND} -E env "BANJO_HLSL_OVERRIDE=${early_alpha_dir}")
+            set(early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py"
+                                    "${CMAKE_SOURCE_DIR}/../tools/early_alpha.py")
+        else()
+            set(early_alpha_commands)
+            set(early_alpha_env)
+            set(early_alpha_depends)
+        endif()
+        add_custom_command(
+            OUTPUT "${cache_cpp}"
+            COMMAND "${CMAKE_COMMAND}" "-DCAPTURE_DIR=${RENUT_SHADER_CAPTURE_DIR}"
+                    "-DDUMP_DIR=${RENUT_SHADER_DUMP_DIR}"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/collect_captured_shaders.cmake"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}"
+            ${early_alpha_commands}
+            COMMAND ${early_alpha_env} "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}" "${cache_cpp}"
+                    "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
+            DEPENDS renut_xenos_recomp "${recomp_exe}" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
+                    "${CMAKE_SOURCE_DIR}/cmake/collect_captured_shaders.cmake"
+                    ${dump_outputs} ${shader_inputs} ${captured_inputs} ${early_alpha_depends}
+            COMMENT "Recompiling Xenos shaders (RENUT_RECOMP) from ${RENUT_SHADER_DUMP_DIR}"
+            USES_TERMINAL VERBATIM)
+
+        # 3. Compile into the executable.
+        add_custom_target(renut_shader_cache_gen DEPENDS "${cache_cpp}")
+        add_dependencies(${TARGET} renut_shader_cache_gen)
+    endif()
     target_sources(${TARGET} PRIVATE "${cache_cpp}")
     # The generated file is large and only holds byte arrays.
     set_source_files_properties("${cache_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "-O0")

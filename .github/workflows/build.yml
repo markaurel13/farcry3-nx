@@ -59,7 +59,7 @@ jobs:
           if [ -f app/shader_capture.tar.gz ]; then
             mkdir -p app/out/pc/shader_capture
             tar -xzf app/shader_capture.tar.gz -C app/out/pc/shader_capture
-            echo "Extracted app/shader_capture.tar.gz (230 captured shaders) into app/out/pc/shader_capture"
+            echo "Extracted app/shader_capture.tar.gz ($(ls -1 app/out/pc/shader_capture/*.bin 2>/dev/null | wc -l) captured shaders) into app/out/pc/shader_capture"
           fi
           if [ -f app/assets/default.xex ]; then
             echo "Found app/assets/default.xex in repo."
@@ -74,7 +74,7 @@ jobs:
             echo "Downloading default.xex from private release 'xex-assets'..."
             gh release download xex-assets -p "default.xex" -D app/assets
             gh release download xex-assets -p "shadersobj.dat" -D app/assets || true
-            if gh release download xex-assets -p "shader_capture.tar.gz" -D /tmp 2>/dev/null; then
+            if [ ! -f app/shader_capture.tar.gz ] && gh release download xex-assets -p "shader_capture.tar.gz" -D /tmp 2>/dev/null; then
               mkdir -p app/out/pc/shader_capture
               tar -xzf /tmp/shader_capture.tar.gz -C app/out/pc/shader_capture
               rm -f /tmp/shader_capture.tar.gz
@@ -101,10 +101,22 @@ jobs:
           path: |
             app/generated
             out/renut_image.bin
+            out/renut_shader_dump
           key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
+
+      - name: Cache translated Xenos shader_cache.cpp
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/out/pc/renut_gpu/shader_cache.cpp
+          key: shader-cache-v1-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/gpu.cmake', 'tools/renut_early_alpha.py', 'tools/early_alpha.py') }}
 
       - name: Configure CMake (Linux PC)
         run: |
+          git checkout -- app/generated/rexglue.cmake
+          if [ -f app/generated/sources.cmake ]; then
+            touch app/generated/codegen.build.stamp
+          fi
           cmake -B app/out/pc -S app -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-20 \

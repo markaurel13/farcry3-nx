@@ -272,7 +272,7 @@ constexpr u32 kDeviceOffsetIsTitleProcess = 11020;    // KeGetCurrentProcessType
 constexpr u32 kDeviceOffsetBehaviorFlags = 24392;     // Direct3D_CreateDevice arg 4 (fc3-nx: 22264->24392)
 
 // Bound objects the Set* calls store in the CDevice-private area (guest VAs).
-constexpr u32 kDeviceOffsetVertexDeclaration = 0x3208;  // SetVertexDeclaration (fc3-nx: 0x2E24->0x3208)
+constexpr u32 kDeviceOffsetVertexDeclaration = 0x2FD0;  // SetVertexDeclaration (fc3-nx: 12240 in sub_8365E578)
 constexpr u32 kDeviceOffsetIndexBuffer = 0x320C;        // SetIndices (fc3-nx: 0x308C->0x320C)
 constexpr u32 kDeviceOffsetRenderTargets = 0x3210;      // SetRenderTarget, [4] (fc3-nx: 0x3090->0x3210)
 constexpr u32 kDeviceOffsetDepthStencil = 0x3220;       // SetDepthStencilSurface (fc3-nx: 0x30A0->0x3220)
@@ -294,7 +294,7 @@ constexpr u32 kDeviceOffsetMinTessellationLevel = 0x2980;
 // (D3DDevice_SetPredication and SetCommandBufferPredication).
 // Bits 2i and 2i+1 run the commands in tile i's pass of predicated tiling (Z
 // and render).
-constexpr u32 kDeviceOffsetPredication = 0x3324;  // fc3-nx: 0x319C->0x3324
+constexpr u32 kDeviceOffsetPredication = 0x331C;  // fc3-nx: 0x319C->0x331C (13084 in sub_836697E0)
 // D3DCommandBuffer being recorded (BeginCommandBuffer sets, End clears).
 constexpr u32 kDeviceOffsetCommandBuffer = 13760;  // fc3-nx: 13492->13760
 // The leading part of the device the draw, clear and resolve paths read (up
@@ -304,7 +304,7 @@ constexpr u32 kDeviceSnapshotSize = 0x3360;  // fc3-nx: 0x31A0->0x3360 (32-byte 
 static_assert(kDeviceOffsetVertexShader + 4 <= kDeviceSnapshotSize);
 static_assert(kDeviceOffsetPredication + 4 <= kDeviceSnapshotSize);
 // m_pRing the inline end of BeginVertices / BeginIndexedVertices restores.
-constexpr u32 kDeviceOffsetVerticesRingEnd = 0x3624;  // fc3-nx: 0x3474->0x3624
+constexpr u32 kDeviceOffsetVerticesRingEnd = 0x3614;  // fc3-nx: 13844 in sub_8366A3B8 / sub_8366A3A8
 // Swap bookkeeping (D3DDevice_Swap 0x83659608).
 constexpr u32 kDeviceOffsetSwapCount = 0x4248;        // fc3-nx: 0x4098->0x4248
 constexpr u32 kDeviceOffsetFenceTag = 0x2B1C;         // current fence tag (fc3-nx: 0x2A9C->0x2B1C)

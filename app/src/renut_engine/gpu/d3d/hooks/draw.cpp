@@ -51,7 +51,7 @@ namespace {
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
 // D3DVIEWPORT9 {0, 0, 0xFFFF, 0xFFFF, 0.0, 1.0} in N&B's data (unk_82001744):
 // the whole surface.
-constexpr u32 kFullViewport = 0x820FAEB4;  // katamari-nx: 0x82001744->0x820FAEB4
+constexpr u32 kFullViewport = 0x8216FAAC;  // fc3-nx: sub_836619F0 / sub_83669950
 // D3DRS_HIZWRITEENABLE's index in the render state table.
 constexpr u32 kRenderStateHiZWriteEnable = 97;
 
@@ -394,7 +394,7 @@ static void BeginTilingImpl(u32 device, u32 count, u32 rects_va, u32 color_va, u
   }
   d.SetW(native::off::TilingExtent, extent_x);
   d.SetW(native::off::TilingExtent + 4, extent_y);
-  d.SetW(0x3528, flags);  // katamari-nx: 0x338C->0x337C; XDK 2.0.5632 keeps Flags there (N&B's update: 0)
+  d.SetW(0x34FC, flags);  // fc3-nx: 0x337C->0x34FC (13564 in sub_83669950)
 
   if (!(flags & 1) && !(d.B(native::off::Flags3) & 0x20)) {
     // The largest tile, from its origin: its clear covers a tile of EDRAM.
@@ -423,11 +423,11 @@ static void BeginTilingImpl(u32 device, u32 count, u32 rects_va, u32 color_va, u
     native::SetScissorRect(d, scissor[0], scissor[1], scissor[2], scissor[3]);
   }
   if (const auto *color = color_va ? GuestPtr<const u8>(color_va) : nullptr)
-    std::memcpy(d.bytes + 0x3530, color, 16);  // katamari-nx: 0x3390->0x3380
+    std::memcpy(d.bytes + 0x3500, color, 16);  // fc3-nx: 0x3380->0x3500 (13568 in sub_83669950)
   else
-    std::memset(d.bytes + 0x3530, 0, 16);  // katamari-nx: 0x3390->0x3380
-  d.SetF(0x3540, clear_z);  // flt_82000D18 (katamari-nx: 0x33A0->0x3390; XDK 2.0.5632: the ClearZ argument)
-  d.SetW(0x3544, clear_stencil);  // katamari-nx: 0x33A4->0x3394; XDK 2.0.5632: the ClearStencil argument
+    std::memset(d.bytes + 0x3500, 0, 16);  // fc3-nx: 0x3380->0x3500 (13568 in sub_83669950)
+  d.SetF(0x3510, clear_z);  // fc3-nx: 0x3390->0x3510 (13584 in sub_83669950)
+  d.SetW(0x3514, clear_stencil);  // fc3-nx: 0x3394->0x3514 (13588 in sub_83669950)
 
   const u32 target = d.W(native::off::RenderTargets);
   d.SetW(0x332C, target ? target : d.W(native::off::DepthStencil));  // katamari-nx: 0x31BC->0x31AC
@@ -505,8 +505,8 @@ static u32 EndTilingImpl(u32 device, bool katamari, u32 resolve_flags, u32 rects
           if (d.W(native::off::DepthStencil))
             flags |= 0x200;
         }
-        Resolve(device, flags, &rect, dest_texture, dest_x, dest_y, 0, 0, device + 0x3530,  // katamari-nx: 0x3390->0x3380
-                d.F(0x3540), d.W(0x3544), 0);  // katamari-nx: 0x33A0->0x3390, 0x33A4->0x3394
+        Resolve(device, flags, &rect, dest_texture, dest_x, dest_y, 0, 0, device + 0x3500,  // fc3-nx: 0x3380->0x3500
+                d.F(0x3510), d.W(0x3514), 0);  // fc3-nx: 0x3390->0x3510, 0x3394->0x3514
       } else {
         Resolve(device, resolve_flags, &rect, dest_texture, dest_x, dest_y, 0, 0, color_va,
                 clear_z /*N&B: flt_82000C1C*/, clear_stencil, params);
@@ -627,7 +627,7 @@ BANJO_RENUT_HOOK(sub_824D9758, D3DDevice_DrawVerticesUP_hook);  // D3DDevice_Dra
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263F2B8, D3DDevice_DrawIndexedVerticesUP_hook);  // D3DDevice_DrawIndexedVerticesUP  // katamari-nx: not hooked (D3DDevice_DrawIndexedVerticesUP: no counterpart found (sig 0.32))
 BANJO_RENUT_HOOK(sub_8366A3B8, D3DDevice_BeginVertices_hook);  // D3DDevice_BeginVertices  // katamari-nx: N&B sub_821FBD30, signature 0.87 (next 0.70)
 BANJO_RENUT_HOOK(sub_8365A948, D3DDevice_ClearF_hook);  // D3DDevice_ClearF  // katamari-nx: N&B sub_8224F110, D3DDevice_ClearF: sig 0.71/0.40; reads the targets +12432.. and tiling surfaces +12720.. as N&B +12448 / +12736
-BANJO_RENUT_HOOK(sub_8365AFC8, D3DDevice_Clear_hook);  // D3DDevice_Clear  // katamari-nx: N&B sub_8224F238, signature 0.84 (next 0.36)
+BANJO_RENUT_HOOK(sub_8365AFC8, D3DDevice_ClearF_hook);  // D3DDevice_ClearF (public wrapper calling sub_8365A948)
 BANJO_RENUT_HOOK(sub_83667178, D3DDevice_Resolve_hook);  // D3DDevice_Resolve  // katamari-nx: N&B sub_821FC7A0, signature 0.78 (next 0.33)
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82246798, D3DDevice_BeginTiling_hook);  // D3DDevice_BeginTiling: N&B's update form, see below
 BANJO_RENUT_UNHOOKED_HOOK(sub_821E17C0, D3DDevice_EndTiling_hook);  // D3DDevice_EndTiling: N&B's update form, see below

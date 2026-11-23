@@ -174,12 +174,12 @@ void D3DDevice_SetPixelShaderConstantI_hook(u32 device, u32 start, mapped_u32 da
   SetShaderConstantsI(device, 0x27E0, start, data, count);
 }
 
-// void D3DDevice_EndIndexedVertices(D3DDevice*) [0x8263ED90]: the inline end
-// of BeginIndexedVertices, back to the ring pointer it saved.
+// void D3DDevice_EndIndexedVertices(D3DDevice*) [0x8366A3A8]: the inline end
+// of BeginVertices / BeginIndexedVertices, back to the ring pointer it saved.
 void D3DDevice_EndIndexedVertices_hook(u32 device) {
   native::Device d = native::DeviceAt(device);
   if (d)
-    d.SetW(native::off::Ring, d.W(0x3624));  // katamari-nx: 0x3484->0x3474
+    d.SetW(native::off::Ring, d.W(d3d::kDeviceOffsetVerticesRingEnd));
 }
 
 // void D3DDevice_SetTexture(D3DDevice*, DWORD Sampler, D3DBaseTexture*,
@@ -201,9 +201,18 @@ void D3DDevice_SetIndices_hook(u32 device, u32 index_buffer) {
   native::SetIndices(native::DeviceAt(device), index_buffer);
 }
 
-// void D3DDevice_SetVertexDeclaration(D3DDevice*, D3DVertexDeclaration*) [0x821D5060]
+// void D3DDevice_SetVertexDeclaration(D3DDevice*, D3DVertexDeclaration*) [0x8365E578]
 void D3DDevice_SetVertexDeclaration_hook(u32 device, u32 declaration) {
   native::SetVertexDeclaration(native::DeviceAt(device), declaration);
+}
+
+// void D3DDevice_SetFVF(D3DDevice*, DWORD FVF) [0x8365EAB8]
+void D3DDevice_SetFVF_hook(u32 device, u32 fvf) {
+  native::Device d = native::DeviceAt(device);
+  if (!d)
+    return;
+  d.SetW(0x3208, fvf);
+  native::SetVertexDeclaration(d, device + 0x3118);
 }
 
 // void D3DDevice_SetViewport(D3DDevice*, const D3DVIEWPORT9*) [0x821F2090]
@@ -501,14 +510,12 @@ BANJO_RENUT_HOOK(sub_824A3D40, D3DDevice_SetTexture_hook);  // D3DDevice_SetText
 #endif
 BANJO_RENUT_HOOK(sub_836611B0, D3DDevice_SetStreamSource_hook);  // D3DDevice_SetStreamSource  // katamari-nx: N&B sub_821F9438, signature 0.83 (next 0.38)
 BANJO_RENUT_HOOK(sub_836612D0, D3DDevice_SetIndices_hook);  // D3DDevice_SetIndices  // katamari-nx: N&B sub_821DE438, signature 0.76 (next 0.34)
-BANJO_RENUT_HOOK(sub_8365EAB8, D3DDevice_SetVertexDeclaration_hook);  // D3DDevice_SetVertexDeclaration  // katamari-nx: N&B sub_821D5060, D3DDevice_SetVertexDeclaration: 5 instructions, VertexDeclaration +11812 (N&B +11824); sig 0.67/0.43
+BANJO_RENUT_HOOK(sub_8365E578, D3DDevice_SetVertexDeclaration_hook);  // D3DDevice_SetVertexDeclaration (stores decl at +12240 = 0x2FD0)
+BANJO_RENUT_HOOK(sub_8365EAB8, D3DDevice_SetFVF_hook);  // D3DDevice_SetFVF (stores FVF at +12808 = 0x3208 and default decl +0x3118 at +12240 = 0x2FD0)
 BANJO_RENUT_HOOK(sub_83661950, D3DDevice_SetViewport_hook);  // D3DDevice_SetViewport  // katamari-nx: N&B sub_821F2090, D3DDevice_SetViewport: sig 0.63/0.30
 BANJO_RENUT_HOOK(sub_836616E8, D3D_SetViewport_hook);  // D3D_SetViewport  // katamari-nx: N&B sub_821F2110, D3D_SetViewport: sig 0.64/0.27
-// fc3-nx: sub_824DDEE0 not linked in FC3
-#if 0
-BANJO_RENUT_HOOK(sub_824DDEE0, D3DDevice_SetScissorRect_hook);  // D3DDevice_SetScissorRect  // katamari-nx: N&B sub_821F2368, D3DDevice_SetScissorRect: Present's tail calls it; sig 0.49/0.24
-#endif
-BANJO_RENUT_HOOK(sub_836610B8, D3D_SetSurfaceClip_hook);  // D3D_SetSurfaceClip  // katamari-nx: N&B sub_821F2460, signature 0.83 (next 0.37)
+BANJO_RENUT_HOOK(sub_836610B8, D3DDevice_SetScissorRect_hook);  // D3DDevice_SetScissorRect
+BANJO_RENUT_HOOK(sub_8365EB08, D3D_SetSurfaceClip_hook);  // D3D_SetSurfaceClip
 BANJO_RENUT_HOOK(sub_83661A80, D3DDevice_SetRenderTarget_hook);  // D3DDevice_SetRenderTarget  // katamari-nx: N&B sub_82248BD0, D3DDevice_SetRenderTarget: InitializePresentationParameters calls it after CreateSurface, as N&B's; sig 0.62/0.31
 BANJO_RENUT_HOOK(sub_83661E10, D3DDevice_SetDepthStencilSurface_hook);  // D3DDevice_SetDepthStencilSurface  // katamari-nx: N&B sub_82248FB0, D3DDevice_SetDepthStencilSurface: likewise after the depth surface; sig 0.71/0.30
 BANJO_RENUT_HOOK(sub_836619F0, D3D_SetSurfaceInfo_hook);  // D3D_SetSurfaceInfo  // katamari-nx: N&B sub_82248F20, D3D_SetSurfaceInfo: sig 0.57/0.19; full viewport 0x820FAEB4
@@ -525,9 +532,9 @@ BANJO_RENUT_HOOK(sub_824DE3C0, D3D_ResetAllState_hook);  // D3D_ResetAllState  /
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82634B90, D3D_InvalidateConstants_hook);  // D3D_InvalidateConstants  // katamari-nx: not hooked (D3D_InvalidateConstants: ambiguous (0.65 / 0.61))
 BANJO_RENUT_HOOK(sub_8365CF48, D3DDevice_BlockUntilIdle_hook);  // D3DDevice_BlockUntilIdle  // katamari-nx: N&B sub_82640010, signature 0.87 (next 0.63)
 // Through a thunk (j_D3DDevice_SetRenderTarget 0x82636EC8).
-BANJO_RENUT_UNHOOKED_HOOK(sub_82636EC8, D3DDevice_SetRenderTarget_hook);  // D3DDevice_SetRenderTarget_Thunk  // katamari-nx: not hooked (signature too weak or ambiguous (sub_8257F318 1.00, next 1.00))
+BANJO_RENUT_HOOK(sub_83662730, D3DDevice_SetRenderTarget_hook);  // D3DDevice_SetRenderTarget_Thunk (b 0x83661a80)
 BANJO_RENUT_UNHOOKED_HOOK(sub_82636ED0, D3DDevice_GetRenderTarget_hook);  // D3DDevice_GetRenderTarget  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824B12B8 0.63, next 0.63))
-BANJO_RENUT_UNHOOKED_HOOK(sub_82636F10, D3DDevice_GetDepthStencilSurface_hook);  // D3DDevice_GetDepthStencilSurface  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824B12B8 0.69, next 0.69))
+BANJO_RENUT_HOOK(sub_836613A8, D3DDevice_GetDepthStencilSurface_hook);  // D3DDevice_GetDepthStencilSurface
 BANJO_RENUT_UNHOOKED_HOOK(sub_82636E40, D3DDevice_GetStreamSource_hook);  // D3DDevice_GetStreamSource  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DE100 0.56, next 0.42))
 BANJO_RENUT_UNHOOKED_HOOK(sub_82244B18, D3DDevice_GetViewport_hook);  // D3DDevice_GetViewport  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DC1A0 0.20, next 0.11))
 BANJO_RENUT_UNHOOKED_HOOK(sub_826370E8, D3DDevice_SetClipPlane_hook);  // D3DDevice_SetClipPlane  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824D5048 0.34, next 0.33))
@@ -536,7 +543,7 @@ BANJO_RENUT_HOOK(sub_8365E010, D3DDevice_SetVertexShaderConstantB_hook);  // D3D
 BANJO_RENUT_HOOK(sub_8365E070, D3DDevice_SetPixelShaderConstantB_hook);  // D3DDevice_SetPixelShaderConstantB  // katamari-nx: N&B sub_82237208, signature 0.84 (next 0.77)
 BANJO_RENUT_UNHOOKED_HOOK(sub_826374B0, D3DDevice_SetVertexShaderConstantI_hook);  // D3DDevice_SetVertexShaderConstantI  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824D4588 0.33, next 0.33))
 BANJO_RENUT_UNHOOKED_HOOK(sub_82637500, D3DDevice_SetPixelShaderConstantI_hook);  // D3DDevice_SetPixelShaderConstantI  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824D4588 0.33, next 0.33))
-BANJO_RENUT_UNHOOKED_HOOK(sub_8263ED90, D3DDevice_EndIndexedVertices_hook);  // D3DDevice_EndIndexedVertices  // katamari-nx: not hooked (signature too weak or ambiguous (sub_8255A1E8 0.63, next 0.31))
+BANJO_RENUT_HOOK(sub_8366A3A8, D3DDevice_EndIndexedVertices_hook);  // D3DDevice_EndVertices (restores m_pRing from +13844 = 0x3614)
 
 // Render state getters, by their index in N&B's table (off_82E506F0, field 0).
 BANJO_RENUT_HOOK(sub_8365F550, GetRenderStateHook<10>);  // D3DDevice_GetRenderState_ZEnable  // katamari-nx: N&B sub_82635778, render state 10 getter (state tables, this game index 10)

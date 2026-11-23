@@ -34,13 +34,13 @@ constexpr u32 kScissorTestEnable = 0x3000;  // fc3-nx: 0x2E48->0x3000
 constexpr u32 kColorWriteEnable = 0x3004;  // [4] (fc3-nx: 0x2E4C->0x3004)
 constexpr u32 kZEnable = 0x3014;           // fc3-nx: 0x2E5C->0x3014
 constexpr u32 kStencilEnable = 0x3018;     // fc3-nx: 0x2E60->0x3018
-constexpr u32 kPointSpriteEnable = 0x3028; // fc3-nx: 0x2E64->0x3028
-constexpr u32 kPointSize = 0x3024;         // fc3-nx: 0x2E6C->0x3024
-constexpr u32 kPointSizeMin = 0x302C;      // fc3-nx: 0x2E70->0x302C
-constexpr u32 kPointSizeMax = 0x3030;      // fc3-nx: 0x2E74->0x3030
+constexpr u32 kPointSpriteEnable = 0x301C; // fc3-nx: 12316 in sub_8365FBB8 / sub_8365FBC0
+constexpr u32 kPointSize = 0x3024;         // fc3-nx: 12324 in sub_8365FC10
+constexpr u32 kPointSizeMin = 0x3028;      // fc3-nx: 12328 in sub_8365FC60
+constexpr u32 kPointSizeMax = 0x302C;      // fc3-nx: 12332 in sub_8365FCB0
 constexpr u32 kHighPrecisionBlend = 0x3078;  // [4] (fc3-nx: 0x2EF4->0x3078)
 constexpr u32 kPresentInterval = 0x36B0;   // fc3-nx: 0x3504->0x36B0
-constexpr u32 kBehaviorFlags2 = 0x5F44;    // fc3-nx: 0x56F8->0x5F44
+constexpr u32 kBehaviorFlags2 = 0x5F48;    // fc3-nx: 0x56F8->0x5F48 (24392 in sub_836723F8)
 // Sampler state storage, a byte per sampler.
 constexpr u32 kMaxAnisotropy = 0x2A70;     // fc3-nx: 0x2E8C->0x2A70
 constexpr u32 kMaxMipLevel = 0x3044;       // fc3-nx: 0x2EA6->0x3044
@@ -51,11 +51,11 @@ constexpr u32 kViewport = 0x32E0;          // x, y, width, height, min z, max z,
 constexpr u32 kVportXScale = 0x2908;
 constexpr u32 kVportZScale = 0x2918;
 constexpr u32 kStreamDeclStrides = 0x2FE8; // u8[16] (fc3-nx: 0x2E30->0x2FE8)
-constexpr u32 kVertexDeclaration = 0x3208; // fc3-nx: 0x2E24->0x3208
+constexpr u32 kVertexDeclaration = 0x2FD0; // fc3-nx: 12240 in sub_8365E578
 constexpr u32 kVertexShader = 0x3310;      // fc3-nx: 0x3190->0x3310
 constexpr u32 kPixelShader = 0x330C;       // fc3-nx: 0x318C->0x330C
-constexpr u32 kGprAllocation = 0x2AA8;
-constexpr u32 kScreenExtentQueryMode = 0x2AA4;
+constexpr u32 kGprAllocation = 0x2B28;          // fc3-nx: 11048 in sub_8365E700
+constexpr u32 kScreenExtentQueryMode = 0x2B24;  // fc3-nx: 11044 in sub_83662E20
 
 constexpr float kInv255 = 0.003921568859368563f;  // flt_82000D08
 
@@ -729,8 +729,8 @@ constexpr SamplerStateFn kSamplerStateFns[kSamplerStates] = {
 };
 
 // N&B's state tables: {getter, setter, default} per state.
-constexpr u32 kRenderStateTable = 0x82AD8E48;  // katamari-nx: 0x82D8A948->0x82AD8E48
-constexpr u32 kSamplerStateTable = 0x82AD9308;  // katamari-nx: 0x82D8AE28->0x82AD9308
+constexpr u32 kRenderStateTable = 0x83E2F1D8;   // fc3-nx: sub_836723F8 (D3D_InitializeApiState)
+constexpr u32 kSamplerStateTable = 0x83E2F698;  // fc3-nx: sub_836723F8 (D3D_InitializeApiState)
 constexpr u32 kTextureSamplers = 26;
 
 u32 TableWord(u32 table, u32 index, u32 field) {
@@ -1036,7 +1036,7 @@ bool TilingBoundSurfaces(Device device) {
 void UpdateTilePredicated(Device device) {
   const u8 flags = device.B(off::Flags);
   const bool predicated = !device.W(off::PredicationSet) && !(flags & 0x08) && !(flags & 0x04) &&
-                          !device.B(0x2F93) && TilingBoundSurfaces(device);  // katamari-nx: 0x2FA3->0x2F93
+                          !device.B(0x3113) && TilingBoundSurfaces(device);  // fc3-nx: 0x2F93->0x3113 (12563 in sub_836697E0)
   device.SetB(off::Flags, u8((flags & 0xFE) | (predicated ? 1 : 0)));
 }
 
@@ -1209,7 +1209,7 @@ void SetDepthStencilSurface(Device device, u32 surface) {
     device.SetW(off::HiControl, hi_control);
     device.SetB(off::Flags2, u8(Insert(device.B(off::Flags2), hi_control, 5, 1)));
     if ((device.B(off::Flags3) & 0x20) && TilingBoundSurfaces(device))
-      device.SetW(off::SurfaceInfo, Insert(device.W(off::SurfaceInfo), device.W(0x336C), 18, 14));  // katamari-nx: 0x337C->0x336C
+      device.SetW(off::SurfaceInfo, Insert(device.W(off::SurfaceInfo), device.W(0x34EC), 18, 14));  // fc3-nx: 0x336C->0x34EC (13548 in sub_836696C0)
     device.Dirty(kPendingStates, Bit(55) | 0x100 | 0x20000);
   } else {
     device.SetW(off::HiControl, device.W(off::HiControl) & ~0xFu);
@@ -1370,7 +1370,7 @@ namespace {
 
 // Per D3DFORMAT (low 6 bits) its format description; 0xF00 marks a float
 // depth format (word_82005200).
-constexpr u32 kFormatTable = 0x820FA9D0;  // katamari-nx: 0x82005200->0x820FA9D0
+constexpr u32 kFormatTable = 0x8216F588;  // fc3-nx: sub_83656E78 (XGSetSurfaceHeader)
 // The register packets between RB_COPY_CONTROL and RB_COPY_DEST_INFO.
 constexpr u32 kCopyControl = 0x2A18;
 constexpr u32 kCopyDestInfo = 0x2A24;

@@ -34,7 +34,87 @@ FunctionDispatcher* GetBoundFunctionDispatcher() {
 
 }  // namespace
 
-static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* /*base*/) {
+static uint64_t& GetGpr(PPCContext& ctx, uint32_t reg) {
+  switch (reg) {
+    case 0: return ctx.r0.u64;
+    case 1: return ctx.r1.u64;
+    case 2: return ctx.r2.u64;
+    case 3: return ctx.r3.u64;
+    case 4: return ctx.r4.u64;
+    case 5: return ctx.r5.u64;
+    case 6: return ctx.r6.u64;
+    case 7: return ctx.r7.u64;
+    case 8: return ctx.r8.u64;
+    case 9: return ctx.r9.u64;
+    case 10: return ctx.r10.u64;
+    case 11: return ctx.r11.u64;
+    case 12: return ctx.r12.u64;
+    case 13: return ctx.r13.u64;
+    default: return ctx.r0.u64;
+  }
+}
+
+static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
+  uint32_t pc = ctx.last_indirect_target;
+  if (base && pc >= 0x82000000u && pc < 0x84000000u && (pc & 3u) == 0u) {
+    for (int step = 0; step < 8; ++step) {
+      uint32_t insn = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + pc));
+      uint32_t op = insn >> 26;
+      uint32_t rt = (insn >> 21) & 0x1Fu;
+      uint32_t ra = (insn >> 16) & 0x1Fu;
+      int16_t simm = static_cast<int16_t>(insn & 0xFFFFu);
+      if (insn == 0x4E800020u) {  // blr
+        return;
+      }
+      if (insn == 0x4E800420u) {  // bctr
+        uint32_t target = static_cast<uint32_t>(ctx.ctr.u64);
+        ctx.last_indirect_target = target;
+        ResolveIndirectFunction(target)(ctx, base);
+        return;
+      }
+      if ((insn & 0xFC1FFFFEu) == 0x7C0903A6u && rt <= 13u) {  // mtctr rS
+        ctx.ctr.u64 = GetGpr(ctx, rt);
+        pc += 4u;
+        continue;
+      }
+      if (op == 32u && rt <= 13u && ra <= 13u) {  // lwz rT, d(rA)
+        uint32_t base_addr = (ra == 0u) ? 0u : static_cast<uint32_t>(GetGpr(ctx, ra));
+        uint32_t ea = static_cast<uint32_t>(static_cast<int32_t>(base_addr) + simm);
+        GetGpr(ctx, rt) = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + ea));
+        pc += 4u;
+        continue;
+      }
+      if (op == 36u && rt <= 13u && ra <= 13u) {  // stw rS, d(rA)
+        uint32_t base_addr = (ra == 0u) ? 0u : static_cast<uint32_t>(GetGpr(ctx, ra));
+        uint32_t ea = static_cast<uint32_t>(static_cast<int32_t>(base_addr) + simm);
+        *reinterpret_cast<uint32_t*>(base + ea) =
+            __builtin_bswap32(static_cast<uint32_t>(GetGpr(ctx, rt)));
+        pc += 4u;
+        continue;
+      }
+      if (op == 14u && rt <= 13u && ra <= 13u) {  // addi / li rT, rA, SIMM
+        int64_t base_val = (ra == 0u) ? 0 : static_cast<int64_t>(GetGpr(ctx, ra));
+        GetGpr(ctx, rt) = static_cast<uint64_t>(base_val + simm);
+        pc += 4u;
+        continue;
+      }
+      if (op == 15u && rt <= 13u && ra <= 13u) {  // addis / lis rT, rA, SIMM
+        int64_t base_val = (ra == 0u) ? 0 : static_cast<int64_t>(GetGpr(ctx, ra));
+        GetGpr(ctx, rt) = static_cast<uint64_t>(base_val + (static_cast<int64_t>(simm) << 16));
+        pc += 4u;
+        continue;
+      }
+      if (op == 18u && (insn & 3u) == 0u) {  // b target (unconditional tail branch)
+        int32_t li = static_cast<int32_t>(insn & 0x03FFFFFCu);
+        if (li & 0x02000000) li |= ~0x03FFFFFF;
+        uint32_t target = static_cast<uint32_t>(static_cast<int32_t>(pc) + li);
+        ctx.last_indirect_target = target;
+        ResolveIndirectFunction(target)(ctx, base);
+        return;
+      }
+      break;
+    }
+  }
   REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
             ctx.last_indirect_target);
 }

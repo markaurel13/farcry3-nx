@@ -63,7 +63,16 @@ Fiber* Fiber::Create(size_t stack_size, void (*entry)(void*), void* arg) {
 }
 
 void Fiber::SwitchTo(Fiber* target) {
+  if (!target) {
+    return;
+  }
   Fiber* from = tls_current_;
+  if (!from) {
+    from = ConvertCurrentThread();
+  }
+  if (from == target) {
+    return;
+  }
   tls_current_ = target;
   swapcontext(&from->context_, &target->context_);
 }

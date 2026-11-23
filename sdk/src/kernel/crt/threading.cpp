@@ -108,14 +108,10 @@ u32 ConvertFiberToThread_impl(XThread* thread) {
 
   auto* info = ks->LookupFiber(fiber_addr);
   if (info) {
-    info->host_fiber->Destroy();
     ks->UnregisterFiber(fiber_addr);
   }
 
   kthread->fiber_ptr = 0u;
-  // Must null main_fiber_ AFTER Destroy() above to avoid double-free
-  // in ~XThread, which also calls main_fiber_->Destroy() if non-null.
-  thread->set_main_fiber(nullptr);
   mem->SystemHeapFree(fiber_addr);
 
   return 1;  // TRUE
@@ -276,7 +272,7 @@ void DeleteFiber_entry(mapped_void lpFiber) {
     if (!info->is_thread_fiber && info->guest_stack_bottom) {
       mem->LookupHeap(0x70000000)->Release(info->guest_stack_bottom);
     }
-    if (info->host_fiber) {
+    if (!info->is_thread_fiber && info->host_fiber && info->host_fiber != thread->main_fiber()) {
       info->host_fiber->Destroy();
     }
     ks->UnregisterFiber(fiber_addr);
@@ -286,6 +282,12 @@ void DeleteFiber_entry(mapped_void lpFiber) {
 
 void SwitchToFiber_entry(mapped_void lpFiber) {
   auto* thread = XThread::GetCurrentThread();
+  if (!rex::thread::Fiber::Current()) {
+    auto* f = rex::thread::Fiber::ConvertCurrentThread();
+    if (!thread->main_fiber()) {
+      thread->set_main_fiber(f);
+    }
+  }
   auto* ks = thread->kernel_state();
   auto* mem = ks->memory();
   auto [kthread, pcr, ctx, _mem] = GetGuestThreadPtrs(thread);

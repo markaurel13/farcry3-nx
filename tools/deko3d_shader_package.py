@@ -125,7 +125,7 @@ def main():
     bin_path = os.path.join(a.out, 'deko3d_glsl.bin')
     open(bin_path + '.tmp', 'wb').write(out)
     os.replace(bin_path + '.tmp', bin_path)
-    incbin = fwd(os.path.abspath(bin_path))
+    incbin = os.path.basename(bin_path)
     digest = hashlib.sha256(out).hexdigest()[:16]
     cpp = ('// banjo-nx (deko3d renderer): the game shaders\' uam GLSL (tools/deko3d_shader_package.py), embedded by the\n'
            f'// assembler. sha-256 {digest}, {len(out)} bytes, {len(entries)} shaders. Game data: build tree and NRO only.\n'

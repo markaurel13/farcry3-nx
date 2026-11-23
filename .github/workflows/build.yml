@@ -207,17 +207,31 @@ jobs:
           cmake --build app/out/pc --target renut -j$(nproc)
           ccache -s || true
 
+      - name: Cache Switch deko3d host tools & shader package
+        if: ${{ inputs.build_switch == true }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            out/deko3d_tools/spirv-cross-build/spirv-cross
+            out/deko3d_tools/uam-build/uam
+            app/out/renut_switch
+          key: deko3d-switch-prep-v1-${{ hashFiles('app/shader_capture.tar.gz', 'tools/deko3d_build_tools.sh', 'tools/deko3d_shaders.py', 'tools/deko3d_glsl.py', 'tools/deko3d_glsl_opt.py', 'tools/deko3d_shader_package.py', 'tools/renut_switch_shader_cache.py', 'app/thirdparty/uam/**') }}
+
       - name: Prepare Switch deko3d shaders & host tools
         if: ${{ inputs.build_switch == true }}
         run: |
-          if [ ! -d out/deko3d_tools/SPIRV-Cross ]; then
-            git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross.git out/deko3d_tools/SPIRV-Cross
+          if [ ! -f out/deko3d_tools/spirv-cross-build/spirv-cross ] || [ ! -f out/deko3d_tools/uam-build/uam ]; then
+            if [ ! -d out/deko3d_tools/SPIRV-Cross ]; then
+              git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross.git out/deko3d_tools/SPIRV-Cross
+            fi
+            bash tools/deko3d_build_tools.sh out/deko3d_tools/SPIRV-Cross
           fi
-          bash tools/deko3d_build_tools.sh out/deko3d_tools/SPIRV-Cross
-          python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs $(nproc)
-          python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs $(nproc)
-          python3 tools/deko3d_shader_package.py --glsl out/deko3d_shaders/glsl_opt --out app/out/renut_switch
-          python3 tools/renut_switch_shader_cache.py --pc app/out/pc
+          if [ ! -f app/out/renut_switch/deko3d_glsl_switch.cpp ] || [ ! -f app/out/renut_switch/shader_cache_switch.cpp ]; then
+            python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs $(nproc) --no-uam
+            python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs $(nproc)
+            python3 tools/deko3d_shader_package.py --glsl out/deko3d_shaders/glsl_opt --out app/out/renut_switch
+            python3 tools/renut_switch_shader_cache.py --pc app/out/pc
+          fi
 
       - name: Upload Switch prep artifact
         if: ${{ inputs.build_switch == true }}
@@ -274,8 +288,10 @@ jobs:
           path: .
 
       - name: Configure & Build Switch NRO
+        shell: bash
         run: |
-          source /etc/profile.d/devkit-env.sh || true
+          . /etc/profile.d/devkit-env.sh || true
+          git config --global --add safe.directory "${{ github.workspace }}"
           git checkout -- app/generated/rexglue.cmake
           if [ -f app/generated/sources.cmake ]; then
             touch app/generated/codegen.build.stamp

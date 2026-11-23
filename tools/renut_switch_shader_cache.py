@@ -107,7 +107,7 @@ def main():
     blob_path = os.path.join(out_dir, 'spirv_cache.zst')
     open(blob_path + '.tmp', 'wb').write(blob)
     os.replace(blob_path + '.tmp', blob_path)
-    incbin = blob_path.replace('\\', '/')
+    incbin = os.path.basename(blob_path)
     asm = ('// banjo-nx: the compressed SPIR-V, embedded by the assembler (sha-256 ' +
            hashlib.sha256(blob).hexdigest()[:16] + ', ' + str(len(blob)) + ' bytes).\n'
            '__asm__(".section .rodata.banjo_renut_spirv,\\"a\\"\\n"\n'

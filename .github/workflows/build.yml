@@ -282,8 +282,40 @@ jobs:
           name: fc3-switch-prep
           path: .
 
+      - name: Cache ccache (Switch)
+        uses: actions/cache@v4
+        with:
+          path: .ccache-switch
+          key: ccache-switch-${{ hashFiles('sdk/CMakeLists.txt', 'app/CMakeLists.txt', 'tools/switch/cmake/switch-devkitA64.cmake') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-switch-${{ hashFiles('sdk/CMakeLists.txt', 'app/CMakeLists.txt', 'tools/switch/cmake/switch-devkitA64.cmake') }}-
+            ccache-switch-
+
+      - name: Verify devkitPro Switch toolchain (install switch-dev if missing)
+        shell: bash
+        run: |
+          . /etc/profile.d/devkit-env.sh || true
+          need_install=0
+          for f in "$DEVKITPRO/libnx/lib/libnx.a" "$DEVKITPRO/libnx/lib/libdeko3d.a" \
+                   "$DEVKITPRO/tools/bin/elf2nro" "$DEVKITPRO/tools/bin/nacptool"; do
+            [ -e "$f" ] || { echo "Missing: $f"; need_install=1; }
+          done
+          if [ "$need_install" = 1 ]; then
+            dkp-pacman -Sy --needed --noconfirm switch-dev || true
+          fi
+          for f in "$DEVKITPRO/libnx/lib/libnx.a" "$DEVKITPRO/libnx/lib/libdeko3d.a" \
+                   "$DEVKITPRO/tools/bin/elf2nro" "$DEVKITPRO/tools/bin/nacptool"; do
+            [ -e "$f" ] || { echo "::error::Still missing $f after installing switch-dev"; exit 1; }
+          done
+          echo "devkitPro Switch toolchain OK"
+          (command -v ccache >/dev/null 2>&1 || (apt-get update && apt-get install -y ccache)) || true
+
       - name: Configure & Build Switch NRO
         shell: bash
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache-switch
+          CCACHE_MAXSIZE: 4G
+          CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
         run: |
           . /etc/profile.d/devkit-env.sh || true
           git -c safe.directory='*' checkout -- app/generated/rexglue.cmake
@@ -295,15 +327,23 @@ jobs:
           chmod +x out/deko3d_tools/spirv-cross-build/spirv-cross \
                    out/deko3d_tools/uam-build/uam \
                    app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux
+          LAUNCHER=""
+          if command -v ccache >/dev/null 2>&1; then
+            LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          fi
           cmake -B app/out/switch -S app -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$(pwd)/tools/switch/cmake/switch-devkitA64.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
             -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DPYTHON_EXECUTABLE=/usr/bin/python3 \
+            $LAUNCHER \
             -DREXSDK_DIR="$(pwd)/sdk"
           cmake --build app/out/switch -j$(nproc)
+          ccache -s || true
           mkdir -p out/switch_sd/switch/fc3-nx
-          cp app/out/switch/*.nro out/switch_sd/switch/fc3-nx/
+          NRO="$(find app/out/switch -name 'renut.nro' | head -n 1)"
+          [ -n "$NRO" ] || { echo "::error::renut.nro was not produced"; exit 1; }
+          cp "$NRO" out/switch_sd/switch/fc3-nx/fc3.nro
           cp app/fc3_switch.toml out/switch_sd/switch/fc3-nx/fc3.toml
 
       - name: Upload Switch NRO artifact

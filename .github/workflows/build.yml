@@ -105,11 +105,21 @@ jobs:
           key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
 
       - name: Cache translated Xenos shader_cache.cpp
+        if: ${{ inputs.build_switch != true }}
         uses: actions/cache@v4
         with:
           path: |
             app/out/pc/renut_gpu/shader_cache.cpp
           key: shader-cache-v1-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/gpu.cmake', 'tools/renut_early_alpha.py', 'tools/early_alpha.py') }}
+
+      - name: Cache translated Xenos shader_cache.cpp + deko3d SPIR-V (Switch)
+        if: ${{ inputs.build_switch == true }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/out/pc/renut_gpu/shader_cache.cpp
+            out/deko3d_shaders/spirv
+          key: shader-cache-switch-v1-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/gpu.cmake', 'tools/renut_early_alpha.py', 'tools/early_alpha.py') }}
 
       - name: Configure CMake (Linux PC)
         run: |
@@ -266,7 +276,12 @@ jobs:
       - name: Configure & Build Switch NRO
         run: |
           source /etc/profile.d/devkit-env.sh || true
+          git checkout -- app/generated/rexglue.cmake
+          if [ -f app/generated/sources.cmake ]; then
+            touch app/generated/codegen.build.stamp
+          fi
           command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)
+          command -v ninja >/dev/null 2>&1 || (apt-get update && apt-get install -y ninja-build)
           chmod +x out/deko3d_tools/spirv-cross-build/spirv-cross \
                    out/deko3d_tools/uam-build/uam \
                    app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux

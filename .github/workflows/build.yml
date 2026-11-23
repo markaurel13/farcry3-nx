@@ -32,8 +32,8 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y \
             clang-20 lld-20 libstdc++-14-dev ninja-build cmake pkg-config ccache glslang-tools \
             libx11-xcb-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxfixes-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
@@ -141,8 +141,7 @@ jobs:
               -DPython3_EXECUTABLE=/usr/bin/python3 \
               -DREXSDK_DIR="${{ github.workspace }}/sdk"
           else
-            echo "Restored app/generated from cache; building rexglue and refreshing generated timestamps..."
-            cmake --build app/out/pc --target rexglue -j$(nproc)
+            echo "Restored app/generated from cache; skipping rexglue codegen."
             touch app/generated/codegen.build.stamp
           fi
 

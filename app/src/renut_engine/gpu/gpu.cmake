@@ -234,7 +234,7 @@ function(renut_xenos_shader_cache TARGET)
     add_dependencies(${TARGET} renut_shader_cache_gen)
     target_sources(${TARGET} PRIVATE "${cache_cpp}")
     # The generated file is large and only holds byte arrays.
-    set_source_files_properties("${cache_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties("${cache_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "-O0")
 endfunction()
 
 # ---------------------------------------------------------------------------

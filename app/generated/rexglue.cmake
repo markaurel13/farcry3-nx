@@ -125,7 +125,7 @@ endmacro()
 # renut-ultimate (port 69, 2026-11-10, blur-nx's report): the PCH header is a byproduct too. Codegen writes it and
 # a post-codegen step may edit it after; unlisted, a codegen that re-ran in a build left the PCH as it was, and
 # every recomp object failed ("has been modified since the precompiled header") until a second build.
-if(TARGET rex::rexglue)
+if(TARGET rex::rexglue AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp")
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/codegen.build.stamp"
            ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}

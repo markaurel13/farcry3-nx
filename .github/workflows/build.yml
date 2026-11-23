@@ -141,6 +141,7 @@ jobs:
             -DREXGLUE_RECOMP_DEBUG_INFO=none \
             -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
             -DPython3_EXECUTABLE=/usr/bin/python3 \
+            -DPYTHON_EXECUTABLE=/usr/bin/python3 \
             -DREXSDK_DIR="${{ github.workspace }}/sdk"
 
       - name: Generate recompiled code & re-configure if fresh tree
@@ -161,6 +162,7 @@ jobs:
               -DREXGLUE_RECOMP_DEBUG_INFO=none \
               -DBANJO_GLSLANG_VALIDATOR=/usr/bin/glslangValidator \
               -DPython3_EXECUTABLE=/usr/bin/python3 \
+            -DPYTHON_EXECUTABLE=/usr/bin/python3 \
               -DREXSDK_DIR="${{ github.workspace }}/sdk"
           else
             echo "Restored app/generated from cache; skipping rexglue codegen."
@@ -301,8 +303,10 @@ jobs:
                    out/deko3d_tools/uam-build/uam \
                    app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux
           cmake -B app/out/switch -S app -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$(pwd)/tools/switch/cmake/switch-devkitA64.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DPython3_EXECUTABLE=/usr/bin/python3 \
+            -DPYTHON_EXECUTABLE=/usr/bin/python3 \
             -DREXSDK_DIR="$(pwd)/sdk"
           cmake --build app/out/switch -j$(nproc)
           mkdir -p out/switch_sd/switch/fc3-nx

@@ -510,6 +510,11 @@ void WriteCrashFile(const char* data, size_t len) {
       (fsdevTranslatePath("sdmc:/switch/rex_crash.log", &fs, path) < 0 || !fs)) {
     return;
   }
+  static bool crash_log_cleared = false;
+  if (!crash_log_cleared) {
+    crash_log_cleared = true;
+    fsFsDeleteFile(fs, path);
+  }
   fsFsCreateFile(fs, path, 0, 0);  // fails if it already exists, which is fine
   FsFile f;
   if (R_FAILED(fsFsOpenFile(fs, path, FsOpenMode_Write | FsOpenMode_Append, &f))) {

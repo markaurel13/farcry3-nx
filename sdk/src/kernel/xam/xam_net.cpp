@@ -45,7 +45,13 @@
 #include <sys/socket.h>
 #endif
 
+#include <atomic>
 REXCVAR_DECLARE(bool, net_offline_sockets);  // system/xsocket.cpp (port 55)
+
+extern "C" {
+extern std::atomic<bool> g_fc3_trace_post_client2;
+extern std::atomic<int> g_fc3_trace_budget;
+}
 
 namespace rex {
 namespace kernel {
@@ -840,8 +846,6 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                              reinterpret_cast<int32_t*>(&timeout.tv_usec));
     timeout_in = &timeout;
   }
-  extern "C" std::atomic<bool> g_fc3_trace_post_client2;
-  extern "C" std::atomic<int> g_fc3_trace_budget;
   if (g_fc3_trace_post_client2.load(std::memory_order_relaxed) &&
       g_fc3_trace_budget.fetch_sub(1, std::memory_order_relaxed) > 0) {
     REXLOG_INFO("[trace_c2] NetDll_select nfds={} has_to={} sec={} usec={}",

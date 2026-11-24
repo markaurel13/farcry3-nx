@@ -580,6 +580,43 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
       Append(b, "x%-2d 0x%016" PRIx64 "%s", i, ctx->cpu_gprs[i].x, (i % 3 == 2) ? "\n" : "  ");
     }
     Append(b, "fp  0x%016" PRIx64 "  sp  0x%016" PRIx64 "\n", ctx->fp.x, ctx->sp.x);
+    if (gm) {
+      const uint64_t gmsz = RexGmSize();
+      uint64_t seen[29]{};
+      int seen_count = 0;
+      Append(b, "guest words from host regs:\n");
+      for (int i = 0; i < 29; ++i) {
+        const uint64_t v = ctx->cpu_gprs[i].x;
+        uint64_t gva = 0;
+        if (v >= gm && v < gm + gmsz) {
+          gva = v - gm;
+        } else if (v >= 0x30000000ULL && v < 0x100000000ULL && v < gmsz) {
+          gva = v;
+        } else {
+          continue;
+        }
+        gva &= ~3ULL;
+        bool dup = false;
+        for (int j = 0; j < seen_count; ++j) {
+          if (seen[j] == gva) {
+            dup = true;
+            break;
+          }
+        }
+        if (dup) continue;
+        seen[seen_count++] = gva;
+        MemoryInfo rmi{};
+        if (QueryReadable(gm + gva, 32, &rmi)) {
+          const uint32_t* p = reinterpret_cast<const uint32_t*>(gm + gva);
+          Append(b, "  x%-2d %08" PRIx64 ": %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                 i, gva,
+                 __builtin_bswap32(p[0]), __builtin_bswap32(p[1]),
+                 __builtin_bswap32(p[2]), __builtin_bswap32(p[3]),
+                 __builtin_bswap32(p[4]), __builtin_bswap32(p[5]),
+                 __builtin_bswap32(p[6]), __builtin_bswap32(p[7]));
+        }
+      }
+    }
   }
 
   // Frame chain: the ELF keeps x29 as the frame pointer (the Atmosphere report of

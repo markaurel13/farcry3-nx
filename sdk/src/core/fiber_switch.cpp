@@ -163,7 +163,9 @@ void Fiber::SwitchTo(Fiber* target) {
 
 void Fiber::Destroy() {
   if (is_thread_fiber_) {
-    tls_current_ = nullptr;
+    if (this == tls_current_) {
+      tls_current_ = nullptr;
+    }
   } else {
     assert(this != tls_current_ && "Destroy on the fiber that is running");
   }

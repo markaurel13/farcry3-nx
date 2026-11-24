@@ -112,7 +112,7 @@ jobs:
           key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
 
       - name: Cache translated Xenos shader_cache.cpp
-        if: ${{ inputs.build_switch != true }}
+        if: ${{ github.event_name != 'push' && inputs.build_switch != true }}
         uses: actions/cache@v4
         with:
           path: |
@@ -120,7 +120,7 @@ jobs:
           key: shader-cache-v1-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/gpu.cmake', 'tools/renut_early_alpha.py', 'tools/early_alpha.py') }}
 
       - name: Cache translated Xenos shader_cache.cpp + deko3d SPIR-V (Switch)
-        if: ${{ inputs.build_switch == true }}
+        if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
         uses: actions/cache@v4
         with:
           path: |
@@ -209,7 +209,7 @@ jobs:
 
       - name: Build renut + librexruntime.so
         run: |
-          if [ "${{ inputs.build_switch }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.build_switch }}" = "true" ]; then
             mkdir -p out/deko3d_shaders/spirv
             export BANJO_DEKO3D_SPIRV_DIR="${{ github.workspace }}/out/deko3d_shaders/spirv"
           fi
@@ -217,7 +217,7 @@ jobs:
           ccache -s || true
 
       - name: Cache Switch deko3d host tools & shader package
-        if: ${{ inputs.build_switch == true }}
+        if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
         uses: actions/cache@v4
         with:
           path: |
@@ -229,7 +229,7 @@ jobs:
             deko3d-switch-prep-
 
       - name: Prepare Switch deko3d shaders & host tools
-        if: ${{ inputs.build_switch == true }}
+        if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
         run: |
           if [ ! -f out/deko3d_tools/spirv-cross-build/spirv-cross ] || [ ! -f out/deko3d_tools/uam-build/uam ]; then
             if [ ! -d out/deko3d_tools/SPIRV-Cross ]; then
@@ -266,7 +266,7 @@ jobs:
           fi
 
       - name: Upload Switch prep artifact
-        if: ${{ inputs.build_switch == true }}
+        if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
         uses: actions/upload-artifact@v4
         with:
           name: fc3-switch-prep

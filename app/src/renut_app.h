@@ -1,4 +1,5 @@
 #pragma once
+#include <ctime>
 #include "profiler/banjo_pc_profiler.h"
 #include "banjo_pgo.h"
 #include <rex/filesystem.h>
@@ -268,6 +269,24 @@ public:
 #endif
         renut::mnk::DetachWindow();
         banjo::pgo::Stop();
+    }
+
+    void OnPostInitLogging() override {
+        std::time_t now = std::time(nullptr);
+        std::tm tm_now{};
+#if defined(_WIN32)
+        localtime_s(&tm_now, &now);
+#else
+        localtime_r(&now, &tm_now);
+#endif
+        char time_buf[32] = "unknown";
+        std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", &tm_now);
+#ifdef FC3_GIT_SHA
+        constexpr const char* kSha = FC3_GIT_SHA;
+#else
+        constexpr const char* kSha = "unknown";
+#endif
+        REXLOG_INFO("fc3-nx start | sha={} | opened={}", kSha, time_buf);
     }
 
     // A game_root folder next to the executable is used when no path was given.

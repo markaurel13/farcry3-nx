@@ -68,6 +68,9 @@ REXCVAR_DEFINE_STRING(log_level, "info", "Log",
 
 REXCVAR_DEFINE_STRING(log_file, "", "Log", "Log file path (empty = auto sequential naming)");
 
+REXCVAR_DEFINE_BOOL(log_file_overwrite, false, "Log",
+                    "Overwrite existing log_file on startup instead of appending");
+
 REXCVAR_DEFINE_BOOL(log_verbose, false, "Log", "Enable verbose logging (sets level to trace)")
     .debug_only();
 
@@ -597,6 +600,10 @@ void InitLogging(const LogConfig& config) {
   if (RexSwitchStderrToFile) RexSwitchStderrToFile(every_level_off ? 0 : 1);
 #endif
   if (!resolved_path.empty()) {
+    if (config.log_file && REXCVAR_GET(log_file_overwrite)) {
+      std::error_code ec;
+      std::filesystem::remove(resolved_path, ec);
+    }
     const size_t max_size = static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024;
     const size_t max_files = static_cast<size_t>(REXCVAR_GET(log_max_files));
     spdlog::sink_ptr sink;

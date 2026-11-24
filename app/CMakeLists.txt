@@ -917,3 +917,14 @@ if(REXGLUE_PLATFORM_SWITCH AND BANJO_SWITCH_RENDERER_LINES)
     set_source_files_properties(src/me/me_native_system.cpp src/me/masseffect/masseffect_native_draws.cpp
         src/me/masseffect/masseffect_native_targets.cpp PROPERTIES COMPILE_OPTIONS "-g1")
 endif()
+
+execute_process(
+    COMMAND git -c safe.directory=* rev-parse --short HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    OUTPUT_VARIABLE FC3_GIT_SHA
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(NOT FC3_GIT_SHA)
+    set(FC3_GIT_SHA "unknown")
+endif()
+target_compile_definitions(renut PRIVATE FC3_GIT_SHA="${FC3_GIT_SHA}")

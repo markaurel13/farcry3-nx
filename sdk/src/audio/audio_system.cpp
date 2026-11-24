@@ -24,8 +24,10 @@
 #include <rex/system/thread_state.h>
 #include <rex/thread.h>
 
+extern "C" {
 std::atomic<bool> g_fc3_trace_post_client2{false};
 std::atomic<int> g_fc3_trace_budget{300};
+}
 #include <rex/cvar.h>
 
 REXCVAR_DEFINE_INT32(

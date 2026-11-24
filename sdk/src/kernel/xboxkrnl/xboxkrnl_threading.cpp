@@ -555,8 +555,10 @@ uint32_t xeNtSetEvent(uint32_t handle, rex::be<uint32_t>* previous_state_ptr) {
   return result;
 }
 
+extern "C" {
 extern std::atomic<bool> g_fc3_trace_post_client2;
 extern std::atomic<int> g_fc3_trace_budget;
+}
 
 static bool Fc3TraceNonAudio() {
   if (!g_fc3_trace_post_client2.load(std::memory_order_relaxed)) return false;

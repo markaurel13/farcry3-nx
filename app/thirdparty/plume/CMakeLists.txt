@@ -112,7 +112,8 @@ if(PLUME_D3D12_AGILITY_SDK_ENABLED)
 endif()
 
 if(PLUME_PLATFORM_SWITCH)
-    if(NOT EXISTS "${PLUME_SWITCH_NVK_LIBRARY}")
+    option(PLUME_SWITCH_NVK_LINK "Link the static NVK driver into the Switch build" ON)
+    if(PLUME_SWITCH_NVK_LINK AND NOT EXISTS "${PLUME_SWITCH_NVK_LIBRARY}")
         message(FATAL_ERROR "PLUME_SWITCH_NVK_LIBRARY does not exist: ${PLUME_SWITCH_NVK_LIBRARY}")
     endif()
     target_compile_definitions(plume PUBLIC
@@ -120,8 +121,10 @@ if(PLUME_PLATFORM_SWITCH)
         NX
         VK_USE_PLATFORM_VI_NN
     )
+    if(PLUME_SWITCH_NVK_ROOT AND EXISTS "${PLUME_SWITCH_NVK_ROOT}/include")
+        target_include_directories(plume PUBLIC "${PLUME_SWITCH_NVK_ROOT}/include")
+    endif()
     target_include_directories(plume PUBLIC
-        "${PLUME_SWITCH_NVK_ROOT}/include"
         "${PLUME_SWITCH_DEVKITPRO}/libnx/include"
         "${PLUME_SWITCH_DEVKITPRO}/portlibs/switch/include"
     )
@@ -155,7 +158,6 @@ if(PLUME_PLATFORM_SWITCH)
 
     # banjo-nx (2026-10-20): PLUME_SWITCH_NVK_LINK OFF links no Vulkan driver (the parent links stubs that answer "not
     # available": banjo-nx's sdk/src/ui/switch_vulkan_stubs.c); the deko3d back end below is then the only one.
-    option(PLUME_SWITCH_NVK_LINK "Link the static NVK driver into the Switch build" ON)
     if(PLUME_SWITCH_NVK_LINK)
     # One group, so the linker rescans the driver and its dependencies until nothing new
     # resolves (the driver and its helper archives reference each other).

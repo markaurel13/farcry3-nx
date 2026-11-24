@@ -282,8 +282,8 @@ jobs:
           name: fc3-switch-prep
           path: .
 
-      - name: Cache ccache (Switch)
-        uses: actions/cache@v4
+      - name: Restore ccache (Switch)
+        uses: actions/cache/restore@v4
         with:
           path: .ccache-switch
           key: ccache-switch-${{ hashFiles('sdk/CMakeLists.txt', 'app/CMakeLists.txt', 'tools/switch/cmake/switch-devkitA64.cmake') }}-${{ github.run_id }}
@@ -347,6 +347,13 @@ jobs:
           [ -n "$NRO" ] || { echo "::error::renut.nro was not produced"; exit 1; }
           cp "$NRO" out/switch_sd/switch/fc3-nx/fc3.nro
           cp app/fc3_switch.toml out/switch_sd/switch/fc3-nx/fc3.toml
+
+      - name: Save ccache (Switch)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache-switch
+          key: ccache-switch-${{ hashFiles('sdk/CMakeLists.txt', 'app/CMakeLists.txt', 'tools/switch/cmake/switch-devkitA64.cmake') }}-${{ github.run_id }}
 
       - name: Upload Switch NRO artifact
         uses: actions/upload-artifact@v4

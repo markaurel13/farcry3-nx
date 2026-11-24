@@ -122,9 +122,10 @@ XThread::XThread(KernelState* kernel_state, uint32_t stack_size, uint32_t xapi_t
   creation_params_.creation_flags = creation_flags;
   creation_params_.guest_process = guest_process;
 
-  // Adjust stack size - min of 16k.
-  if (creation_params_.stack_size < 16 * 1024) {
-    creation_params_.stack_size = 16 * 1024;
+  // Adjust stack size - min of 512k for guest threads (fc3-nx: deep recursive node teardown > 128k).
+  const uint32_t min_stack = guest_thread_ ? 512 * 1024 : 16 * 1024;
+  if (creation_params_.stack_size < min_stack) {
+    creation_params_.stack_size = min_stack;
   }
 
   if (!guest_thread_) {

@@ -8,11 +8,6 @@ msaa_level = 1
 # Frame rate cap: "Off" (the game's own, uncapped as on the Xbox 360) or "30".
 frame_cap = "Off"
 
-# Centralized log file (overwritten on each launch). Set log_level = "off" to disable.
-log_level = "info"
-log_file = "sdmc:/switch/fc3-nx/farcry3.log"
-log_file_overwrite = true
-
 # Language: 1 = English.
 user_language = 1
 

@@ -8,7 +8,7 @@ on:
       build_switch:
         description: 'Also build Nintendo Switch NRO (Stage 2+)'
         required: false
-        default: 'false'
+        default: 'true'
         type: boolean
       clean_codegen:
         description: 'Force clean rexglue codegen (ignore generated cache)'

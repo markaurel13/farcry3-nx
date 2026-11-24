@@ -657,12 +657,16 @@ void DumpGuestWords(uint8_t* virtual_membase, const char* label, uint32_t addres
   }
 }
 
-void DumpGuestCrashContext(uint8_t* virtual_membase) {
-  auto* ts = rex::runtime::ThreadState::Get();
-  if (!ts || !ts->context()) {
-    return;
+void DumpGuestCrashContext(uint8_t* virtual_membase, const ::PPCContext* ctx_in = nullptr) {
+  const ::PPCContext* cp = ctx_in;
+  if (!cp) {
+    auto* ts = rex::runtime::ThreadState::Get();
+    if (!ts || !ts->context()) {
+      return;
+    }
+    cp = ts->context();
   }
-  const ::PPCContext& c = *ts->context();
+  const ::PPCContext& c = *cp;
   const uint32_t r[32] = {
       c.r0.u32,  c.r1.u32,  c.r2.u32,  c.r3.u32,  c.r4.u32,  c.r5.u32,  c.r6.u32,  c.r7.u32,
       c.r8.u32,  c.r9.u32,  c.r10.u32, c.r11.u32, c.r12.u32, c.r13.u32, c.r14.u32, c.r15.u32,
@@ -697,6 +701,24 @@ void DumpGuestCrashContext(uint8_t* virtual_membase) {
   }
 }
 }  // namespace
+
+// Called by the function dispatcher's InvalidFunctionTrap right before it aborts: the guest registers of the
+// calling thread (the real ctx, not a lagging copy), what every register points to, and the 64 bytes before
+// each pointer (the object whose vtable slot held the bad target usually starts a little before it).
+void DumpGuestTrapContext(const ::PPCContext& ctx, uint8_t* base) {
+  REXSYS_ERROR("[trap] invalid indirect call: target {:08X} ctr {:08X} lr {:08X} r1 {:08X} thread 0x{:X}",
+               ctx.last_indirect_target, ctx.ctr.u32, static_cast<uint32_t>(ctx.lr), ctx.r1.u32,
+               rex::thread::current_thread_id());
+  DumpGuestCrashContext(base, &ctx);
+  const uint32_t r[14] = {ctx.r0.u32, ctx.r1.u32, ctx.r2.u32,  ctx.r3.u32,  ctx.r4.u32,
+                          ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,  ctx.r8.u32,  ctx.r9.u32,
+                          ctx.r10.u32, ctx.r11.u32, ctx.r12.u32, ctx.r13.u32};
+  for (int i = 3; i < 13; ++i) {
+    if (r[i] >= 0x10040) {
+      DumpGuestWords(base, fmt::format("r{:<2}-0x40", i).c_str(), (r[i] & ~3u) - 0x40, 16);
+    }
+  }
+}
 #endif
 
 bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> global_lock_locked_once,

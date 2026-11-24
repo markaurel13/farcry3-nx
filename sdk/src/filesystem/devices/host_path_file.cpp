@@ -729,6 +729,62 @@ X_STATUS HostPathFile::Rename(const std::filesystem::path& file_path) {
   return entry()->Rename(file_path);
 }
 
+// Measurement (fc3-nx, 2026-11-24): where the bytes of the last ReadSync on this thread came from.
+// 1 startup trace, 2 window hit, 3 window refill, 4 exact-range cache, 5 block cache, 6 direct pread.
+static thread_local int t_read_source = 0;
+
+REXCVAR_DEFINE_BOOL(io_verify_reads, false, "Filesystem",
+                    "Diagnostic: after every successful read of at most 4 MB, read the same range again straight "
+                    "from the file (pread, no window, no caches) and compare; every difference is logged as an "
+                    "error with the file, offset, size and which path served it. Doubles the I/O of a load")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+                                size_t* out_bytes_read) {
+  t_read_source = 0;
+  const X_STATUS status = ReadSyncImpl(buffer, byte_offset, out_bytes_read);
+  if (!REXCVAR_GET(io_verify_reads) || !file_handle_ || status != X_STATUS_SUCCESS || buffer.empty() ||
+      buffer.size() > (size_t(4) << 20)) {
+    return status;
+  }
+  static std::atomic<uint64_t> checked{0}, bad{0}, short_reads{0};
+  const int source = t_read_source;
+  std::vector<uint8_t> check(buffer.size());
+  size_t n = 0;
+  const bool ok = file_handle_->Read(byte_offset, check.data(), check.size(), &n);
+  const uint64_t total = checked.fetch_add(1, std::memory_order_relaxed) + 1;
+  const size_t got = out_bytes_read ? *out_bytes_read : 0;
+  bool differs = !ok || n != got;
+  size_t first_diff = size_t(-1);
+  if (ok) {
+    const size_t cmp = std::min(n, got);
+    for (size_t i = 0; i < cmp; ++i) {
+      if (check[i] != buffer[i]) {
+        first_diff = i;
+        differs = true;
+        break;
+      }
+    }
+  }
+  if (differs) {
+    const uint64_t b = bad.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (b <= 64) {
+      REXFS_ERROR(
+          "[io-verify] MISMATCH #{} '{}' offset {} request {}: delivered {} bytes, a direct pread gives {} "
+          "(ok={}), first differing byte {} ; served by source {} (1 trace, 2 window hit, 3 window refill, 4 "
+          "range cache, 5 block cache, 6 direct)",
+          b, entry() ? entry()->path() : std::string("?"), byte_offset, buffer.size(), got, n, ok,
+          first_diff == size_t(-1) ? int64_t(-1) : int64_t(first_diff), source);
+    }
+  }
+  if (total % 1000 == 0) {
+    REXFS_INFO("[io-verify] {} reads checked, {} mismatches so far", total,
+               bad.load(std::memory_order_relaxed));
+  }
+  (void)short_reads;
+  return status;
+}
+
 bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint8_t> buffer,
                                    size_t* out_bytes_read, X_STATUS* out_status) {
   if (window_.size() != window_size_) {
@@ -821,8 +877,8 @@ X_STATUS HostPathFile::DirectRead(std::span<uint8_t> buffer, size_t byte_offset,
   return X_STATUS_SUCCESS;
 }
 
-X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
-                                size_t* out_bytes_read) {
+X_STATUS HostPathFile::ReadSyncImpl(std::span<uint8_t> buffer, size_t byte_offset,
+                                    size_t* out_bytes_read) {
   // No handle means a directory (see HostPathEntry::Open). A directory is enumerated, not read.
   if (!file_handle_) {
     return X_STATUS_FILE_IS_A_DIRECTORY;
@@ -834,6 +890,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   const size_t request = buffer.size();
   // Records the read (record mode) or serves it from the preload store (preload mode).
   if (trace_tag_ && startup_trace::OnRead(trace_tag_, byte_offset, buffer, out_bytes_read)) {
+    t_read_source = 1;
     if (startup_trace::VerifyEnabled()) {
       std::vector<uint8_t> check(request);
       size_t n = 0;
@@ -849,6 +906,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
     if (window_bytes_ && byte_offset >= window_start_ &&
         byte_offset + request <= window_start_ + window_bytes_) {
       std::memcpy(buffer.data(), window_.data() + (byte_offset - window_start_), request);
+      t_read_source = 2;
       *out_bytes_read = request;
       ++window_hits_;
       g_hits.fetch_add(1, std::memory_order_relaxed);
@@ -873,6 +931,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
     }
 
     if (served) {
+      t_read_source = 3;
       return state;
     }
     // If it could not, it falls through to the usual path below.
@@ -890,6 +949,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
     // The lock only lasts as long as the table lookup; the memcpy happens outside it, and the
     // shared_ptr keeps the data alive even if another thread evicts this entry while we copy.
     if (auto data = SearchRange(cache_id_, byte_offset, uint32_t(request))) {
+      t_read_source = 4;
       const size_t n = std::min(data->size(), request);
       std::memcpy(buffer.data(), data->data(), n);
       *out_bytes_read = n;
@@ -904,11 +964,13 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   if (cache_id_ && request) {
     size_t read = 0;
     if (ReadWithCache(file_handle_.get(), cache_id_, buffer, byte_offset, &read)) {
+      t_read_source = 5;
       *out_bytes_read = read;
       return X_STATUS_SUCCESS;
     }
   }
 
+  t_read_source = 6;
   g_direct.fetch_add(1, std::memory_order_relaxed);
   const X_STATUS state = DirectRead(buffer, byte_offset, out_bytes_read);
 

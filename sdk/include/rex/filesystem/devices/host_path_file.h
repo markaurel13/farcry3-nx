@@ -135,6 +135,9 @@ class HostPathFile : public File {
   // Direct read split into chunks. See the comment on masseffect_io_chunk_mb in the .cpp.
   X_STATUS DirectRead(std::span<uint8_t> buffer, size_t byte_offset, size_t* out_bytes_read);
 
+  // The read itself; ReadSync wraps it with the io_verify_reads measurement.
+  X_STATUS ReadSyncImpl(std::span<uint8_t> buffer, size_t byte_offset, size_t* out_bytes_read);
+
   std::unique_ptr<rex::filesystem::FileHandle> file_handle_;
 
   std::vector<uint8_t> window_;

@@ -17,11 +17,18 @@
 #include <rex/dbg.h>
 #include <rex/logging.h>
 #include <rex/perf/counter.h>
+#include <rex/platform.h>
 #include <rex/memory.h>
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/thread_state.h>
+
+#if REX_PLATFORM_SWITCH
+namespace rex::memory {
+void DumpGuestTrapContext(const ::PPCContext& ctx, uint8_t* base);
+}
+#endif
 
 namespace rex::runtime {
 
@@ -115,6 +122,11 @@ static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
       break;
     }
   }
+#if REX_PLATFORM_SWITCH
+  if (base) {
+    rex::memory::DumpGuestTrapContext(ctx, base);
+  }
+#endif
   REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
             ctx.last_indirect_target);
 }

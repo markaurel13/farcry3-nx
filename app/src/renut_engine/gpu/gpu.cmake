@@ -73,6 +73,9 @@ else()
     set(RENUT_DXC env "LD_LIBRARY_PATH=${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64" "${RENUT_DXC_BIN_DIR}/dxc-linux")
 endif()
 
+set(BANJO_PREBUILT_HOST_SHADERS_DIR "" CACHE PATH
+    "Optional directory with prebuilt <stem>.{spirv,deko3d}.h host shader headers")
+
 # renut_host_shader(<target> <stem> <profile>) compiles gpu/shaders/host/<stem>.hlsl
 # to SPIR-V (always) and DXIL (Windows), as headers exposing
 # g_<stem>_spirv / g_<stem>_dxil.
@@ -95,32 +98,42 @@ function(renut_host_shader TARGET STEM PROFILE)
             endif()
         endif()
         set(out "${RENUT_GPU_GEN_DIR}/host_shaders/${STEM}.${fmt}.h")
-        add_custom_command(
-            OUTPUT "${out}"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
-            COMMAND ${RENUT_DXC} -T ${PROFILE} -E main -HV 2021 -all-resources-bound
-                    -Wno-ignored-attributes ${format_args}
-                    -Fh "${out}" -Vn g_${STEM}_${fmt} "${src}"
-            DEPENDS "${src}" ${host_includes}
-            COMMENT "Compiling host shader ${STEM}.hlsl (${PROFILE}, ${fmt})"
-            VERBATIM)
+        set(prebuilt "${BANJO_PREBUILT_HOST_SHADERS_DIR}/${STEM}.${fmt}.h")
+        if(BANJO_PREBUILT_HOST_SHADERS_DIR AND EXISTS "${prebuilt}")
+            configure_file("${prebuilt}" "${out}" COPYONLY)
+        else()
+            add_custom_command(
+                OUTPUT "${out}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
+                COMMAND ${RENUT_DXC} -T ${PROFILE} -E main -HV 2021 -all-resources-bound
+                        -Wno-ignored-attributes ${format_args}
+                        -Fh "${out}" -Vn g_${STEM}_${fmt} "${src}"
+                DEPENDS "${src}" ${host_includes}
+                COMMENT "Compiling host shader ${STEM}.hlsl (${PROFILE}, ${fmt})"
+                VERBATIM)
+        endif()
         target_sources(${TARGET} PRIVATE "${out}")
     endforeach()
 
     # banjo-nx (2026-10-17): the deko3d back end's blob (tools/deko3d_host_shader.py: DXC, SPIRV-Cross, uam), for Switch
     # builds with plume's deko3d back end (docs/deko3d-renderer.md).
     if(BANJO_DEKO3D_HOST_SHADERS)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
         set(out "${RENUT_GPU_GEN_DIR}/host_shaders/${STEM}.deko3d.h")
-        set(tool "${CMAKE_SOURCE_DIR}/../tools/deko3d_host_shader.py")
-        add_custom_command(
-            OUTPUT "${out}"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
-            COMMAND "${Python3_EXECUTABLE}" "${tool}" --dxc ${RENUT_DXC} --spirv-cross "${BANJO_DEKO3D_SPIRV_CROSS}"
-                    --uam "${BANJO_DEKO3D_UAM}" --profile ${PROFILE} --stem ${STEM} --src "${src}" --out "${out}"
-            DEPENDS "${src}" ${host_includes} "${tool}" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl.py"
-            COMMENT "Compiling host shader ${STEM}.hlsl (${PROFILE}, deko3d)"
-            VERBATIM)
+        set(prebuilt "${BANJO_PREBUILT_HOST_SHADERS_DIR}/${STEM}.deko3d.h")
+        if(BANJO_PREBUILT_HOST_SHADERS_DIR AND EXISTS "${prebuilt}")
+            configure_file("${prebuilt}" "${out}" COPYONLY)
+        else()
+            find_package(Python3 REQUIRED COMPONENTS Interpreter)
+            set(tool "${CMAKE_SOURCE_DIR}/../tools/deko3d_host_shader.py")
+            add_custom_command(
+                OUTPUT "${out}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
+                COMMAND "${Python3_EXECUTABLE}" "${tool}" --dxc ${RENUT_DXC} --spirv-cross "${BANJO_DEKO3D_SPIRV_CROSS}"
+                        --uam "${BANJO_DEKO3D_UAM}" --profile ${PROFILE} --stem ${STEM} --src "${src}" --out "${out}"
+                DEPENDS "${src}" ${host_includes} "${tool}" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl.py"
+                COMMENT "Compiling host shader ${STEM}.hlsl (${PROFILE}, deko3d)"
+                VERBATIM)
+        endif()
         target_sources(${TARGET} PRIVATE "${out}")
     endif()
 endfunction()

@@ -359,13 +359,11 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$(pwd)/tools/switch/cmake/switch-devkitA64.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBANJO_GLSLANG_VALIDATOR="$(command -v glslangValidator)" \
+            -DBANJO_PREBUILT_HOST_SHADERS_DIR="$(pwd)/app/out/renut_switch/host_shaders" \
             -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DPYTHON_EXECUTABLE=/usr/bin/python3 \
             $LAUNCHER \
             -DREXSDK_DIR="$(pwd)/sdk"
-          mkdir -p app/out/switch/renut_gpu/host_shaders
-          cp app/out/renut_switch/host_shaders/*.h app/out/switch/renut_gpu/host_shaders/
-          touch app/out/switch/renut_gpu/host_shaders/*.h
           cmake --build app/out/switch -j$(nproc)
           ccache -s || true
           mkdir -p out/switch_sd/switch/fc3-nx

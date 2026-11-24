@@ -32,13 +32,20 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y \
-            clang-20 lld-20 libstdc++-14-dev ninja-build cmake pkg-config ccache glslang-tools zstd \
+          PKGS="clang-20 lld-20 libstdc++-14-dev ninja-build cmake pkg-config ccache glslang-tools zstd \
             libx11-xcb-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxfixes-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
             libvulkan-dev libasound2-dev libpulse-dev \
-            python3 python3-xxhash python3-pil
+            python3 python3-xxhash python3-pil"
+          APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25"
+          if ! (sudo apt-get $APT_OPTS update && sudo apt-get $APT_OPTS install -y --no-install-recommends $PKGS); then
+            echo "::warning::Primary Ubuntu mirror failed; switching to archive.ubuntu.com and retrying..."
+            sudo sed -i -E 's|https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \
+              /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+            sudo rm -rf /var/lib/apt/lists/*
+            sudo apt-get $APT_OPTS update
+            sudo apt-get $APT_OPTS install -y --no-install-recommends --fix-missing $PKGS
+          fi
 
       - name: Install DXC Linux binaries for XenosRecomp
         run: |
@@ -331,7 +338,19 @@ jobs:
             [ -e "$f" ] || { echo "::error::Still missing $f after installing switch-dev"; exit 1; }
           done
           echo "devkitPro Switch toolchain OK"
-          (command -v ccache >/dev/null 2>&1 || (apt-get update && apt-get install -y ccache)) || true
+          MISSING_PKGS=""
+          command -v ccache >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS ccache"
+          command -v python3 >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS python3"
+          command -v ninja >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS ninja-build"
+          command -v glslangValidator >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS glslang-tools"
+          if [ -n "$MISSING_PKGS" ]; then
+            APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25"
+            if ! (apt-get $APT_OPTS update && apt-get $APT_OPTS install -y --no-install-recommends $MISSING_PKGS); then
+              rm -rf /var/lib/apt/lists/*
+              apt-get $APT_OPTS update
+              apt-get $APT_OPTS install -y --no-install-recommends --fix-missing $MISSING_PKGS
+            fi
+          fi
 
       - name: Configure & Build Switch NRO
         shell: bash
@@ -345,9 +364,6 @@ jobs:
           if [ -f app/generated/sources.cmake ]; then
             touch app/generated/codegen.build.stamp
           fi
-          command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)
-          command -v ninja >/dev/null 2>&1 || (apt-get update && apt-get install -y ninja-build)
-          command -v glslangValidator >/dev/null 2>&1 || (apt-get update && apt-get install -y glslang-tools)
           chmod +x out/deko3d_tools/spirv-cross-build/spirv-cross \
                    out/deko3d_tools/uam-build/uam \
                    app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux

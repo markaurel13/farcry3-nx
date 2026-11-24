@@ -25,9 +25,11 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 
+#if REX_PLATFORM_SWITCH
 namespace rex::memory {
 void DumpGuestTrapContext(const ::PPCContext& ctx, uint8_t* base);
 }
+#endif
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
@@ -440,12 +442,14 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
     if (logged.fetch_add(1) < 4) {
       REXKRNL_ERROR("MmFreePhysicalMemory failed: type={:#x} addr={:#x}", (uint32_t)type,
                     (uint32_t)base_address);
+#if REX_PLATFORM_SWITCH
       if (auto* thread = rex::system::XThread::GetCurrentThread()) {
         if (thread->thread_state() && thread->thread_state()->context()) {
           rex::memory::DumpGuestTrapContext(*thread->thread_state()->context(),
                                             REX_KERNEL_MEMORY()->virtual_membase());
         }
       }
+#endif
     }
   }
 }

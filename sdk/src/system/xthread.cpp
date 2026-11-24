@@ -66,6 +66,9 @@ static size_t GuestHostStackBytes() {
   static const size_t bytes = size_t(REXCVAR_GET(switch_guest_stack_mb)) << 20;
   return bytes;
 }
+REXCVAR_DEFINE_BOOL(switch_guest_single_core, false, "Switch",
+                    "Diagnostic: pin all guest threads to core 0 on Switch")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if REX_PLATFORM_SWITCH
 namespace {
@@ -523,18 +526,22 @@ X_STATUS XThread::Create() {
     // banjo-nx (2026-10-20, from sa2-nx): known to the pthread layer by its kernel handle, so another thread can set its cores
     // (RexSetGuestThreadCoreLayout: the registry was empty, and setting another thread's mask failed quietly).
     RexSwitchRegisterCurrentThread();
-    // banjo-nx (2026-10-20, from sa2-nx): a guest thread made after the layout was set takes the other guest threads' cores.
-    if (guest_thread_ && !main_thread_) {
-      t_layout_applied = g_guest_layout_gen.load(std::memory_order_acquire);  // dishonored-nx (port 103): applied here
-      const uint32_t mask = g_guest_core_mask.load(std::memory_order_acquire);
-      if (mask)
-        RexSwitchSetCurrentThreadMask(g_guest_core_preferred.load(std::memory_order_relaxed), mask);
-    }
-    // bejeweled3-nx (2026-10-22): the guest main thread takes its own core, set by itself as it starts (no thread is
-    // moved while it runs: RexSetGuestThreadCoreLayout's way of moving them hung Peggle and Banjo on the console).
-    if (guest_thread_ && main_thread_) {
-      const int32_t core = g_guest_main_core.load(std::memory_order_acquire);
-      if (core >= 0) RexSwitchSetCurrentThreadMask(core, uint64_t(1) << core);
+    if (guest_thread_ && REXCVAR_GET(switch_guest_single_core)) {
+      RexSwitchSetCurrentThreadMask(0, 1);
+    } else {
+      // banjo-nx (2026-10-20, from sa2-nx): a guest thread made after the layout was set takes the other guest threads' cores.
+      if (guest_thread_ && !main_thread_) {
+        t_layout_applied = g_guest_layout_gen.load(std::memory_order_acquire);  // dishonored-nx (port 103): applied here
+        const uint32_t mask = g_guest_core_mask.load(std::memory_order_acquire);
+        if (mask)
+          RexSwitchSetCurrentThreadMask(g_guest_core_preferred.load(std::memory_order_relaxed), mask);
+      }
+      // bejeweled3-nx (2026-10-22): the guest main thread takes its own core, set by itself as it starts (no thread is
+      // moved while it runs: RexSetGuestThreadCoreLayout's way of moving them hung Peggle and Banjo on the console).
+      if (guest_thread_ && main_thread_) {
+        const int32_t core = g_guest_main_core.load(std::memory_order_acquire);
+        if (core >= 0) RexSwitchSetCurrentThreadMask(core, uint64_t(1) << core);
+      }
     }
     t_guest_kind = guest_thread_ ? (main_thread_ ? 1 : 2) : 0;  // dishonored-nx (port 103): ApplyGuestCoreLayoutAtWait
 #endif
@@ -1637,6 +1644,11 @@ extern "C" void RexSetGuestThreadCoresAtStart(int main_core, uint32_t others_mas
 extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_mask, int others_preferred) {
 #if REX_PLATFORM_SWITCH
   using rex::system::XThread;
+  if (REXCVAR_GET(switch_guest_single_core)) {
+    main_core = 0;
+    others_mask = 1;
+    others_preferred = 0;
+  }
   g_guest_core_preferred.store(others_preferred, std::memory_order_relaxed);
   g_guest_core_mask.store(others_mask, std::memory_order_relaxed);
   g_guest_main_core.store(main_core, std::memory_order_relaxed);

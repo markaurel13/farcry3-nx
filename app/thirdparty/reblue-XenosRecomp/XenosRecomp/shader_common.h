@@ -354,9 +354,9 @@ float renutTextureScale(uint resourceDescriptorIndex)
            select(code == 2u, 1.5,
            select(code == 3u, 2.0,
            select(code == 4u, 3.0,
-           select(code == 5u, 4.0,
-           select(code == 6u, 6.0,
-           select(code == 7u, 4.0 / 3.0, 1.0)))))));
+           select(code == 5u, 0.2,
+           select(code == 6u, 1.0 / 3.0,
+           select(code == 7u, 0.5, 1.0)))))));
 }
 
 // A scaled texture's guest width and height from its host ones.

@@ -86,6 +86,21 @@ REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only_verify);
 // as vertices take them through the CPU path (wait for the export, read it back) instead of stream_convert_cs.
 REXCVAR_DEFINE_BOOL(banjo_renut_diag_no_stream_convert, false, "Banjo/Renut",
                     "Diagnostic: exported streams reach their draws through the CPU (no stream_convert_cs)");
+REXCVAR_DEFINE_BOOL(banjo_renut_pc_skip_depth_only, false, "Banjo/Diagnostics",
+                    "PC diagnostic: skip depth-only draws (e.g. shadow maps) to speed up software rendering.");
+REXCVAR_DEFINE_BOOL(banjo_renut_pc_skip_3d, false, "Banjo/Diagnostics",
+                    "PC diagnostic: skip 3D draws that bind a depth target (keeps 2D/UI/menus at full speed).");
+static inline bool PcSkipDraw(uint32_t color_count, const void *depth) {
+#if !defined(PLUME_DEKO3D)
+  static const bool skip_depth_only = REXCVAR_GET(banjo_renut_pc_skip_depth_only);
+  static const bool skip_3d = REXCVAR_GET(banjo_renut_pc_skip_3d);
+  return (skip_depth_only && color_count == 0 && depth != nullptr) || (skip_3d && depth != nullptr);
+#else
+  (void)color_count;
+  (void)depth;
+  return false;
+#endif
+}
 // banjo-nx (2026-10-17, a diagnostic for the depth of field that banjo_gpu_blend_skip breaks): pixel shaders (their
 // 16-digit hashes, comma separated) left out of the blend skip.
 REXCVAR_DEFINE_STRING(banjo_renut_diag_stream_dump_vs, "", "Banjo/Renut",
@@ -11839,6 +11854,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
+  if (!PcSkipDraw(targets.color_count, targets.depth)) {
   if (geometry.indexed) {
     // banjo-nx (2026-10-27, render thread night, A/B 38): a whole index copy is a piece of a pool chunk: the chunk bound at
     // its start and the copy's place given as the first index, so the draws of every copy in one chunk keep one binding
@@ -11862,6 +11878,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   } else {
     ::renut::gpu::census::Scope draw_scope(::renut::gpu::census::kHostDraw);  // blur-nx (2026-11-17)
     cmd->drawInstanced(geometry.vertex_count, geometry.instance_count, base_draw ? geometry.whole_base : 0u, 0);
+  }
   }
   f.seq = chain.seq;
   if (targets_changed) {
@@ -13974,6 +13991,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;
+  if (!PcSkipDraw(targets.color_count, targets.depth)) {
   for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
   if (geometry.indexed) {
     SetIndexBuffer(cmd, geometry.index_view);
@@ -13983,6 +14001,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
                               0, 0);
   } else {
     cmd->drawInstanced(geometry.vertex_count, geometry.instance_count, 0, 0);
+  }
   }
   }
   if (export_count && FinishMemExportLocked(s, exports, export_count, export_offsets))

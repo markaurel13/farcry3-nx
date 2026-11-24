@@ -57,9 +57,9 @@ REXCVAR_DEFINE_BOOL(banjo_renut_keep_unused_targets, true, "Banjo/Renut",
 REXCVAR_DEFINE_INT32(banjo_renut_kept_targets, 24, "Banjo/Renut",
                      "With banjo_renut_keep_unused_targets: how many unused targets are kept at most (the oldest goes)");
 REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
-                      "Internal render resolution, by its height: 480p, 720p (the game's own), "
+                      "Internal render resolution, by its height: 144p, 240p, 360p, 480p, 720p (the game's own), "
                       "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
-    .allowed({"480p", "720p", "1080p", "1440p", "4K"});
+    .allowed({"144p", "240p", "360p", "480p", "720p", "1080p", "1440p", "4K"});
 
 namespace renut::gpu {
 
@@ -564,6 +564,9 @@ void LatchResolutionScaleLocked() {
                     : resolution == "1080p" ? 2u
                     : resolution == "1440p" ? 3u
                     : resolution == "4K"    ? 4u
+                    : resolution == "144p"  ? 5u
+                    : resolution == "240p"  ? 6u
+                    : resolution == "360p"  ? 7u
                                             : 0u};
   RenderScale ui = scale;
   // banjo-nx (2026-10-18): the deko3d renderer drew at the console's resolution only (tools/deko3d_glsl_opt.py, pass

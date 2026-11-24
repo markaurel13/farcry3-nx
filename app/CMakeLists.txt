@@ -927,4 +927,4 @@ execute_process(
 if(NOT FC3_GIT_SHA)
     set(FC3_GIT_SHA "unknown")
 endif()
-target_compile_definitions(renut PRIVATE FC3_GIT_SHA="${FC3_GIT_SHA}")
+set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "FC3_GIT_SHA=\"${FC3_GIT_SHA}\"")

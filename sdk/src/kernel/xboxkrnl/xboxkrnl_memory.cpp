@@ -22,7 +22,12 @@
 #include <rex/hook.h>
 #include <rex/types.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
+
+namespace rex::memory {
+void DumpGuestTrapContext(const ::PPCContext& ctx, uint8_t* base);
+}
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
@@ -430,7 +435,19 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
   assert_true((base_address & 0x1F) == 0);
 
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
-  heap->Release(base_address);
+  if (!heap->Release(base_address)) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 4) {
+      REXKRNL_ERROR("MmFreePhysicalMemory failed: type={:#x} addr={:#x}", (uint32_t)type,
+                    (uint32_t)base_address);
+      if (auto* thread = rex::system::XThread::GetCurrentThread()) {
+        if (thread->thread_state() && thread->thread_state()->context()) {
+          rex::memory::DumpGuestTrapContext(*thread->thread_state()->context(),
+                                            REX_KERNEL_MEMORY()->virtual_membase());
+        }
+      }
+    }
+  }
 }
 
 u32 MmQueryAddressProtect_entry(u32 base_address) {

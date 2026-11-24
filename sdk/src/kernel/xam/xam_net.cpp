@@ -840,6 +840,13 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                              reinterpret_cast<int32_t*>(&timeout.tv_usec));
     timeout_in = &timeout;
   }
+  extern std::atomic<bool> g_fc3_trace_post_client2;
+  extern std::atomic<int> g_fc3_trace_budget;
+  if (g_fc3_trace_post_client2.load(std::memory_order_relaxed) &&
+      g_fc3_trace_budget.fetch_sub(1, std::memory_order_relaxed) > 0) {
+    REXLOG_INFO("[trace_c2] NetDll_select nfds={} has_to={} sec={} usec={}",
+                nfds, bool(timeout_in), timeout_in ? timeout.tv_sec : -1, timeout_in ? timeout.tv_usec : -1);
+  }
   int ret = select(nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
                    exceptfds ? &native_exceptfds : nullptr, timeout_in);
   if (readfds) {

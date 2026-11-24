@@ -23,6 +23,9 @@
 #include <rex/string/buffer.h>
 #include <rex/system/thread_state.h>
 #include <rex/thread.h>
+
+std::atomic<bool> g_fc3_trace_post_client2{false};
+std::atomic<int> g_fc3_trace_budget{300};
 #include <rex/cvar.h>
 
 REXCVAR_DEFINE_INT32(
@@ -278,6 +281,9 @@ X_STATUS AudioSystem::RegisterClient(uint32_t callback, uint32_t callback_arg, s
 
   clients_[index] = {driver, callback, callback_arg, ptr, true};
   REXLOG_INFO("[audio] render driver client {} registered (callback {:08X})", index, callback);
+  if (index == 2) {
+    g_fc3_trace_post_client2.store(true, std::memory_order_release);
+  }
 
   if (out_index) {
     *out_index = index;

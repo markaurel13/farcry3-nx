@@ -555,24 +555,7 @@ uint32_t xeNtSetEvent(uint32_t handle, rex::be<uint32_t>* previous_state_ptr) {
   return result;
 }
 
-extern "C" {
-extern std::atomic<bool> g_fc3_trace_post_client2;
-extern std::atomic<int> g_fc3_trace_budget;
-}
-
-static bool Fc3TraceNonAudio() {
-  if (!g_fc3_trace_post_client2.load(std::memory_order_relaxed)) return false;
-  auto* t = rex::system::XThread::GetCurrentThread();
-  const auto& n = t ? t->name() : std::string();
-  if (n.rfind("Dare::", 0) == 0 || n.rfind("XMA", 0) == 0 || n.rfind("Audio", 0) == 0) return false;
-  return g_fc3_trace_budget.fetch_sub(1, std::memory_order_relaxed) > 0;
-}
-
 u32 NtSetEvent_entry(u32 handle, mapped_u32 previous_state_ptr) {
-  if (Fc3TraceNonAudio()) {
-    auto* t = XThread::GetCurrentThread();
-    REXLOG_INFO("[trace_c2] SetEvent thread={} handle={:08X}", t ? t->name() : "?", uint32_t(handle));
-  }
   return xeNtSetEvent(handle, previous_state_ptr);
 }
 
@@ -886,18 +869,7 @@ u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertabl
   auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
   if (object) {
     uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
-    const bool trace = (!timeout_ptr || timeout != 0) && Fc3TraceNonAudio();
-    if (trace) {
-      auto* t = XThread::GetCurrentThread();
-      REXLOG_INFO("[trace_c2] WaitSingle thread={} handle={:08X} has_to={} to={}",
-                  t ? t->name() : "?", uint32_t(object_handle), bool(timeout_ptr), timeout);
-    }
     result = object->Wait(3, wait_mode, alertable, timeout_ptr ? &timeout : nullptr);
-    if (trace) {
-      auto* t = XThread::GetCurrentThread();
-      REXLOG_INFO("[trace_c2] WaitSingleDone thread={} handle={:08X} res={:08X}",
-                  t ? t->name() : "?", uint32_t(object_handle), uint32_t(result));
-    }
     if (alertable && result == X_STATUS_USER_APC) {
       XThread::GetCurrentThread()->DeliverAPCs();
     }

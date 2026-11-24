@@ -37,13 +37,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/thread/mutex.h>
 
-#include <atomic>
 #include <cctype>
-
-extern "C" {
-extern std::atomic<bool> g_fc3_trace_post_client2;
-extern std::atomic<int> g_fc3_trace_budget;
-}
 #include <mutex>
 #include <string>
 #include <utility>
@@ -470,10 +464,6 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   // Compute path, possibly attrs relative.
   auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
-  if (g_fc3_trace_post_client2.load(std::memory_order_relaxed) &&
-      g_fc3_trace_budget.fetch_sub(1, std::memory_order_relaxed) > 0) {
-    REXLOG_INFO("[trace_c2] NtCreateFile path={} access={:#x}", target_path, uint32_t(desired_access));
-  }
   REXKRNL_IMPORT_TRACE(
       "NtCreateFile", "path={} access={:#x} attrs={:#x} share={:#x} disp={:#x} options={:#x}",
       target_path, (uint32_t)desired_access, (uint32_t)file_attributes, (uint32_t)share_access,

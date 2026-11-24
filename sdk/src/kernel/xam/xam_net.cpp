@@ -34,6 +34,8 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 
+#include <chrono>
+#include <thread>
 #if REX_PLATFORM_WIN32
 // NOTE: must be included last as it expects windows.h to already be included.
 #define _WINSOCK_DEPRECATED_NO_WARNINGS  // inet_addr
@@ -45,13 +47,7 @@
 #include <sys/socket.h>
 #endif
 
-#include <atomic>
 REXCVAR_DECLARE(bool, net_offline_sockets);  // system/xsocket.cpp (port 55)
-
-extern "C" {
-extern std::atomic<bool> g_fc3_trace_post_client2;
-extern std::atomic<int> g_fc3_trace_budget;
-}
 
 namespace rex {
 namespace kernel {
@@ -846,10 +842,26 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                              reinterpret_cast<int32_t*>(&timeout.tv_usec));
     timeout_in = &timeout;
   }
-  if (g_fc3_trace_post_client2.load(std::memory_order_relaxed) &&
-      g_fc3_trace_budget.fetch_sub(1, std::memory_order_relaxed) > 0) {
-    REXLOG_INFO("[trace_c2] NetDll_select nfds={} has_to={} sec={} usec={}",
-                nfds, bool(timeout_in), timeout_in ? timeout.tv_sec : -1, timeout_in ? timeout.tv_usec : -1);
+  // On Nintendo Switch (libnx), select(0, ...) enters bsdPoll/sessionmgrAttachClient and can block
+  // indefinitely even with a zero timeout. With nfds <= 0 there are no descriptors to poll.
+  if (nfds <= 0) {
+    if (readfds) {
+      host_readfds.UpdateFrom(&native_readfds);
+      host_readfds.Store(readfds);
+    }
+    if (writefds) {
+      host_writefds.UpdateFrom(&native_writefds);
+      host_writefds.Store(writefds);
+    }
+    if (exceptfds) {
+      host_exceptfds.UpdateFrom(&native_exceptfds);
+      host_exceptfds.Store(exceptfds);
+    }
+    if (timeout_in && (timeout.tv_sec > 0 || timeout.tv_usec > 0)) {
+      std::this_thread::sleep_for(
+          std::chrono::seconds(timeout.tv_sec) + std::chrono::microseconds(timeout.tv_usec));
+    }
+    return 0;
   }
   int ret = select(nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
                    exceptfds ? &native_exceptfds : nullptr, timeout_in);

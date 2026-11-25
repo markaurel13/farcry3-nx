@@ -290,7 +290,7 @@ jobs:
 
   switch-nro:
     name: Build Switch NRO (Stage 2+)
-    if: ${{ inputs.build_switch == true }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_switch == true }}
     needs: pc-linux
     runs-on: ubuntu-latest
     container:

@@ -737,6 +737,18 @@ u32 D3D_InsertResourceFence_hook(u32 device_va, u32 resource_va, u32 /*flags*/) 
   return 1;
 }
 
+// XDK 2012 D3DCommandBuffer::Patch/Postamble (sub_8366CB78):
+// Writes PM4 packets into *(command_buffer + 0x84) and sets bit 0x40 on *(command_buffer + 0x68).
+// Since Begin/EndCommandBuffer record on the host and leave +0x84 null, avoid writing guest PM4.
+void D3DCommandBuffer_Patch_hook(u32 command_buffer_va, u32 /*headers*/, u32 /*footers*/,
+                                 u32 count, u32 /*flags*/) {
+  auto *cb = GuestPtr<be_u32>(command_buffer_va);
+  if (!cb)
+    return;
+  cb[0x7C / 4] = count;
+  cb[0x68 / 4] = u32(cb[0x68 / 4]) | 0x40u;
+}
+
 // ---------------------------------------------------------------------------
 // Command buffers
 // ---------------------------------------------------------------------------
@@ -1445,12 +1457,13 @@ BANJO_RENUT_HOOK(sub_8365BA80, RingBufferDeviceAllocate_hook);  // D3D_RingBuffe
 BANJO_RENUT_UNHOOKED_HOOK(sub_821FC318, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DFF98 0.38, next 0.31))
 BANJO_RENUT_HOOK(sub_8365D018, D3DDevice_SetRingBufferParameters_hook);  // D3DDevice_SetRingBufferParameters  // katamari-nx: N&B sub_82640090, D3DDevice_SetRingBufferParameters: the VdInitializeRingBuffer caller; sig 0.70/0.21
 BANJO_RENUT_HOOK(sub_83659608, D3DDevice_Swap_hook);  // D3DDevice_Swap  // katamari-nx: N&B sub_822554F8, D3DDevice_Swap: the only VdSwap caller; sig 0.53/0.26
-BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82640818, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer  // katamari-nx: not hooked (D3DDevice_BeginCommandBuffer: no clear counterpart (sig 0.27); census first)
-BANJO_RENUT_UNHOOKED_HOOK(sub_82640DE8, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // katamari-nx: not hooked (D3DDevice_EndCommandBuffer: no clear counterpart (sig 0.49/0.48))
-BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_821F1A78, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // katamari-nx: not hooked (D3DDevice_RunCommandBuffer: no clear counterpart (sig 0.50/0.48))
+BANJO_RENUT_HOOK(sub_8366BB40, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer  // fc3-nx: XDK 2012
+BANJO_RENUT_HOOK(sub_8366CD68, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // fc3-nx: XDK 2012
+BANJO_RENUT_HOOK(sub_8366D188, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // fc3-nx: XDK 2012
 BANJO_RENUT_HOOK(sub_8365B868, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // katamari-nx: N&B sub_8225D370, D3D_CDevice_BlockOnFence: sig 0.55/0.32
 BANJO_RENUT_HOOK(sub_8365B548, CBlocker_Check_hook);  // D3D_CBlocker_Check  // katamari-nx: N&B sub_82634740, D3D_CBlocker_Check: sig 0.66/0.26
 BANJO_RENUT_HOOK(sub_8365CDD0, IsFencePending_hook);  // D3DDevice_IsFencePending  // katamari-nx: N&B sub_8225D468, D3DDevice_IsFencePending: sig 0.71/0.47
 BANJO_RENUT_HOOK(sub_83658318, D3D_InsertAsyncFence_hook);  // fc3-nx: XDK 2012 32-slot async fence allocator (avoids spin on device+0x5F60)
 BANJO_RENUT_HOOK(sub_83657F20, D3D_ReleaseAsyncFence_hook);  // fc3-nx: XDK 2012 async fence slot releaser
 BANJO_RENUT_HOOK(sub_8366C158, D3D_InsertResourceFence_hook);  // fc3-nx: XDK 2012 64-slot async resource fence (avoids writing to guest 0x0)
+BANJO_RENUT_HOOK(sub_8366CB78, D3DCommandBuffer_Patch_hook);  // fc3-nx: XDK 2012 D3DCommandBuffer::Patch/Postamble (avoids writing guest PM4 at +0x84)

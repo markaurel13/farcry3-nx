@@ -11994,10 +11994,11 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
   if (banjo::renut_gpu::ResolveTraceOn()) {
-    RGPU_INFO("[trace] draw vs={:08X} ps={:08X} cnt={} mask={:X} zctrl={:08X} st={:08X} blend0={:08X} texmask={:X}",
+    RGPU_INFO("[trace] draw(fast) vs={:08X} ps={:08X} cnt={} mask={:X} zctrl={:08X} st={:08X} blend0={:08X} texmask={:X}",
               device.U32(d3d::kDeviceOffsetVertexShader), device.U32(d3d::kDeviceOffsetPixelShader),
-              geometry.indexed ? geometry.index_count : geometry.vertex_count, key.color_mask, key.depth_control,
-              key.stencil_ref_mask, key.blend_control[0], texture_mask);
+              geometry.indexed ? geometry.index_count : geometry.vertex_count, f.kp_hot.color_mask,
+              f.kp_hot.depth_control, f.kp ? f.kp->stencil_ref_mask : 0u, f.kp ? f.kp->blend_control[0] : 0u,
+              texture_mask);
   }
   if (!PcSkipDraw(targets.color_count, targets.depth)) {
   if (geometry.indexed) {

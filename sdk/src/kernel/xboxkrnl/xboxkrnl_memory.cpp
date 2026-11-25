@@ -437,7 +437,7 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
   assert_true((base_address & 0x1F) == 0);
 
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
-  if (!heap->Release(base_address)) {
+  if (!heap || !heap->Release(base_address)) {
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 4) {
       REXKRNL_ERROR("MmFreePhysicalMemory failed: type={:#x} addr={:#x}", (uint32_t)type,

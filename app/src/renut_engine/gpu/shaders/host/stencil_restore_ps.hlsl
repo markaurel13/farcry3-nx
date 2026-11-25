@@ -6,7 +6,8 @@
 void main(float4 position : SV_Position)
 {
     int2 texel = int2(position.xy) + int2(g_Push.translate);
-    texel.x += (texel.x % 80) < 40 ? 40 : -40;
+    const int half_col = max(1, int(round(40.0 * g_Push.scale.x)));
+    texel.x += (texel.x % (half_col * 2)) < half_col ? half_col : -half_col;
     const float4 c = g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].Load(int3(texel, 0));
     uint stencil = uint(round(saturate(c.r) * 255.0));
     if (g_Push.param1 != 0.0) {

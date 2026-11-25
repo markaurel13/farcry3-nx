@@ -1386,8 +1386,8 @@ void FlushTraceReadbacksLocked() {
     const auto *data = static_cast<const u8 *>(rb.buffer->map());
     if (data && bpp) {
       const uint64_t total = uint64_t(rb.width) * rb.height;
-      uint64_t nonzero = 0;
-      float mx[4] = {0, 0, 0, 0}, center[4] = {0, 0, 0, 0};
+      uint64_t nonzero = 0, not_one = 0;
+      float mn[4] = {1e9f, 1e9f, 1e9f, 1e9f}, mx[4] = {-1e9f, -1e9f, -1e9f, -1e9f}, center[4] = {0, 0, 0, 0};
       const uint32_t cx = rb.width / 2, cy = rb.height / 2;
       for (uint32_t y = 0; y < rb.height; ++y) {
         for (uint32_t x = 0; x < rb.width; ++x) {
@@ -1395,18 +1395,23 @@ void FlushTraceReadbacksLocked() {
           TraceDecodePixel(data + (size_t(y) * rb.width + x) * bpp, rb.format, px);
           if (px[0] != 0.0f || px[1] != 0.0f || px[2] != 0.0f)
             ++nonzero;
-          for (int c = 0; c < 4; ++c)
+          if (px[0] != 1.0f || px[1] != 1.0f || px[2] != 1.0f)
+            ++not_one;
+          for (int c = 0; c < 4; ++c) {
+            mn[c] = std::min(mn[c], px[c]);
             mx[c] = std::max(mx[c], px[c]);
+          }
           if (x == cx && y == cy)
             std::memcpy(center, px, sizeof(center));
         }
       }
       rb.buffer->unmap();
-      RGPU_INFO("[trace] readback {:08X} (from {:08X} {}x{} fmt {}): nonzero={}/{} ({:.1f}%), "
-                "center=({:.3f},{:.3f},{:.3f},{:.3f}), max=({:.3f},{:.3f},{:.3f},{:.3f})",
+      RGPU_INFO("[trace] readback {:08X} (from {:08X} {}x{} fmt {}): nonzero={}/{} ({:.1f}%), not1={:.1f}%, "
+                "min=({:.3f},{:.3f},{:.3f},{:.3f}), center=({:.3f},{:.3f},{:.3f},{:.3f}), max=({:.3f},{:.3f},{:.3f},{:.3f})",
                 rb.dest_va, rb.surface_va, rb.width, rb.height, u32(rb.format), nonzero, total,
                 total ? 100.0 * double(nonzero) / double(total) : 0.0,
-                center[0], center[1], center[2], center[3], mx[0], mx[1], mx[2], mx[3]);
+                total ? 100.0 * double(not_one) / double(total) : 0.0,
+                mn[0], mn[1], mn[2], mn[3], center[0], center[1], center[2], center[3], mx[0], mx[1], mx[2], mx[3]);
     }
   }
   g_trace_readbacks.clear();

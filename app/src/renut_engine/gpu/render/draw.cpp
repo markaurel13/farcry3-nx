@@ -11105,6 +11105,19 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
                            u32(device.dev().m_ValuesPacket.StencilRefMask));
+  if (targets.depth && targets.color_count == 0) {
+    const u32 dc = u32(device.dev().m_ControlPacket.DepthControl);
+    if ((dc & 1) && ((dc >> 8) & 7) == 2 && ((dc >> 14) & 7) == 2) {
+      static uint32_t fc3_st_diag = 0;
+      if (fc3_st_diag < 6 || (fc3_st_diag % 200 == 0)) {
+        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:08X}",
+                  fc3_st_diag, targets.depth->guest_va, dc, u32(device.dev().m_ControlPacket.HiControl),
+                  u32(device.dev().m_ValuesPacket.StencilRefMask), u32(device.dev().m_ValuesPacket.StencilRefMaskBF),
+                  u32(device.dev().m_ProgramPacket.VertexShader));
+      }
+      ++fc3_st_diag;
+    }
+  }
   // banjo-nx (2026-10-28, cache-miss audit 2): the targets' write counters the draw bumps at its end (a miss there).
   for (u32 i = 0; i < targets.color_count; ++i)
     __builtin_prefetch(&targets.colors[i]->writes);
@@ -13094,7 +13107,20 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
   g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
   HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask));  // kameo-nx (2026-11-03)
+                           u32(device.dev().m_ValuesPacket.StencilRefMask));
+  if (targets.depth && targets.color_count == 0) {
+    const u32 dc = u32(device.dev().m_ControlPacket.DepthControl);
+    if ((dc & 1) && ((dc >> 8) & 7) == 2 && ((dc >> 14) & 7) == 2) {
+      static uint32_t fc3_st_diag = 0;
+      if (fc3_st_diag < 6 || (fc3_st_diag % 200 == 0)) {
+        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:08X}",
+                  fc3_st_diag, targets.depth->guest_va, dc, u32(device.dev().m_ControlPacket.HiControl),
+                  u32(device.dev().m_ValuesPacket.StencilRefMask), u32(device.dev().m_ValuesPacket.StencilRefMaskBF),
+                  u32(device.dev().m_ProgramPacket.VertexShader));
+      }
+      ++fc3_st_diag;
+    }
+  }  // kameo-nx (2026-11-03)
   g_handover_targets = &targets;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   if (SasrtOrderEvery() > 0 && g_sasrt_order.on &&
       (targets.width != g_sasrt_order.tw || targets.height != g_sasrt_order.th)) [[unlikely]] {
@@ -15582,60 +15608,14 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   {
     static uint32_t logged = 0;
     if (logged++ < 8)
-      RGPU_INFO("[renut] EDRAM depth restore (sasrt_renut_depth_restore): depth {:08X} {}x{} fmt {} has_stencil {} from colour {:08X} {}x{} fmt {} ({}, stencil_ps={}, stencil_entry={})",
-                depth->guest_va, depth->width, depth->height, int(depth->format), has_stencil, color->guest_va, color->width,
-                color->height, int(color->format), pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible",
-                stencil_ps != nullptr, stencil_entry != nullptr);
+      RGPU_INFO("[renut] EDRAM depth restore (sasrt_renut_depth_restore): depth {:08X} {}x{} gen {} from colour {:08X} {}x{} gen {} ({})",
+                depth->guest_va, depth->width, depth->height, depth->generation, color->guest_va, color->width,
+                color->height, color->generation, pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible");
   }
   depth->restored_from_seq = color->write_seq;
   if (!pipeline || slot == kInvalidDescriptor || !framebuffer)
     return false;
   plume::RenderCommandList *cmd = s.command_list;
-  {
-    static uint32_t restore_calls = 0;
-    static std::unique_ptr<plume::RenderBuffer> diag_buf;
-    static uint32_t diag_w = 0, diag_h = 0;
-    ++restore_calls;
-    if ((restore_calls % 50 == 1) && diag_buf) {
-      if (const auto *px = static_cast<const uint8_t *>(diag_buf->map())) {
-        uint32_t hist_r[256]{}, hist_g[256]{}, hist_b[256]{}, hist_a[256]{};
-        const size_t n = size_t(diag_w) * diag_h;
-        for (size_t i = 0; i < n; ++i) {
-          ++hist_r[px[i * 4 + 0]];
-          ++hist_g[px[i * 4 + 1]];
-          ++hist_b[px[i * 4 + 2]];
-          ++hist_a[px[i * 4 + 3]];
-        }
-        auto top_str = [](uint32_t *h) {
-          std::string s;
-          for (int p = 0; p < 5; ++p) {
-            int best = -1;
-            for (int v = 0; v < 256; ++v)
-              if (h[v] && (best < 0 || h[v] > h[best])) best = v;
-            if (best < 0) break;
-            s += fmt::format(" {:02X}:{}", best, h[best]);
-            h[best] = 0;
-          }
-          return s;
-        };
-        RGPU_INFO("[fc3-diag] call {} B0FCE530 ({}x{}) R:[{}] G:[{}] B:[{}] A:[{}]",
-                  restore_calls, diag_w, diag_h, top_str(hist_r), top_str(hist_g), top_str(hist_b), top_str(hist_a));
-        diag_buf->unmap();
-      }
-      diag_buf.reset();
-    }
-    if ((restore_calls % 50 == 0) && !IsDeko3D() && color->texture) {
-      diag_w = color->scale.Size(color->width);
-      diag_h = color->scale.Size(color->height);
-      diag_buf = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(size_t(diag_w) * diag_h * 4));
-      if (diag_buf) {
-        TransitionSurfaceLocked(color, plume::RenderTextureLayout::COPY_SOURCE);
-        cmd->copyTextureRegion(
-            plume::RenderTextureCopyLocation::PlacedFootprint(diag_buf.get(), color->format, diag_w, diag_h, 1, diag_w),
-            plume::RenderTextureCopyLocation::Subresource(color->texture.get()));
-      }
-    }
-  }
   TransitionSurfaceLocked(color, plume::RenderTextureLayout::SHADER_READ);
   TransitionSurfaceLocked(depth, plume::RenderTextureLayout::DEPTH_WRITE);
   cmd->setFramebuffer(framebuffer);

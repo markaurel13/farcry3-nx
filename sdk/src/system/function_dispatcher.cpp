@@ -84,6 +84,14 @@ static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
         pc += 4u;
         continue;
       }
+      if (op == 31u && ((insn >> 1) & 0x3FFu) == 444u && (insn & 1u) == 0u) {  // or / mr rA, rS, rB
+        uint32_t rb = (insn >> 11) & 0x1Fu;
+        if (rt <= 13u && ra <= 13u && rb <= 13u) {
+          GetGpr(ctx, ra) = GetGpr(ctx, rt) | GetGpr(ctx, rb);
+          pc += 4u;
+          continue;
+        }
+      }
       if (op == 32u && rt <= 13u && ra <= 13u) {  // lwz rT, d(rA)
         uint32_t base_addr = (ra == 0u) ? 0u : static_cast<uint32_t>(GetGpr(ctx, ra));
         uint32_t ea = static_cast<uint32_t>(static_cast<int32_t>(base_addr) + simm);

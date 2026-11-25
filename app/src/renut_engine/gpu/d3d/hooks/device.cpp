@@ -924,6 +924,14 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
   return 0;
 }
 
+// XDK 2012 BeginCommandBuffer has pPersistTags (r7) before pTilingRects (r8), TileCount (r9).
+u32 D3DDevice_BeginCommandBuffer_XDK2012_hook(u32 device_va, u32 command_buffer, u32 flags,
+                                              u32 inherit_tags, u32 /*persist_tags*/,
+                                              u32 tiling_rects, u32 tile_count) {
+  return D3DDevice_BeginCommandBuffer_hook(device_va, command_buffer, flags, inherit_tags,
+                                           tiling_rects, tile_count);
+}
+
 // HRESULT D3DDevice_EndCommandBuffer(D3DDevice*) [0x82640DE8]
 // The state left dirty would be written into the buffer (Flags bit 5 at
 // Begin); then everything is unbound, and the device is pointed at its side
@@ -1457,7 +1465,7 @@ BANJO_RENUT_HOOK(sub_8365BA80, RingBufferDeviceAllocate_hook);  // D3D_RingBuffe
 BANJO_RENUT_UNHOOKED_HOOK(sub_821FC318, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DFF98 0.38, next 0.31))
 BANJO_RENUT_HOOK(sub_8365D018, D3DDevice_SetRingBufferParameters_hook);  // D3DDevice_SetRingBufferParameters  // katamari-nx: N&B sub_82640090, D3DDevice_SetRingBufferParameters: the VdInitializeRingBuffer caller; sig 0.70/0.21
 BANJO_RENUT_HOOK(sub_83659608, D3DDevice_Swap_hook);  // D3DDevice_Swap  // katamari-nx: N&B sub_822554F8, D3DDevice_Swap: the only VdSwap caller; sig 0.53/0.26
-BANJO_RENUT_HOOK(sub_8366BB40, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer  // fc3-nx: XDK 2012
+BANJO_RENUT_HOOK(sub_8366BB40, D3DDevice_BeginCommandBuffer_XDK2012_hook);  // D3DDevice_BeginCommandBuffer  // fc3-nx: XDK 2012 (7 args)
 BANJO_RENUT_HOOK(sub_8366CD68, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // fc3-nx: XDK 2012
 BANJO_RENUT_HOOK(sub_8366D188, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // fc3-nx: XDK 2012
 BANJO_RENUT_HOOK(sub_8365B868, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // katamari-nx: N&B sub_8225D370, D3D_CDevice_BlockOnFence: sig 0.55/0.32

@@ -15123,6 +15123,48 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
 #endif
   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   cmd->drawInstanced(3, 1, 0, 0);
+  if (dest->width == 1280 && dest->height == 704 && !IsDeko3D() && dest->words && dest->words->texture) {
+    static uint32_t dr_calls = 0;
+    static std::unique_ptr<plume::RenderBuffer> dr_buf;
+    static uint32_t dr_w = 0, dr_h = 0;
+    ++dr_calls;
+    if ((dr_calls % 50 == 1) && dr_buf) {
+      if (const auto *px = static_cast<const uint8_t *>(dr_buf->map())) {
+        uint32_t nz_r = 0, nz_a = 0;
+        uint32_t hist_r[256]{};
+        const size_t n = size_t(dr_w) * dr_h;
+        for (size_t i = 0; i < n; ++i) {
+          if (px[i * 4 + 0]) ++nz_r;
+          if (px[i * 4 + 3]) ++nz_a;
+          ++hist_r[px[i * 4 + 0]];
+        }
+        std::string r_str;
+        for (int p = 0; p < 5; ++p) {
+          int best = -1;
+          for (int v = 0; v < 256; ++v)
+            if (hist_r[v] && (best < 0 || hist_r[v] > hist_r[best])) best = v;
+          if (best < 0) break;
+          r_str += fmt::format(" {:02X}:{}", best, hist_r[best]);
+          hist_r[best] = 0;
+        }
+        RGPU_INFO("[fc3-diag] ResolveDepth call {} dest {:08X} words={} p0={} p1={} ({}x{}) nz_r={} nz_a={} top R:[{}]",
+                  dr_calls, dest->guest_va, words, push.param0, push.param1, dr_w, dr_h, nz_r, nz_a, r_str);
+        dr_buf->unmap();
+      }
+      dr_buf.reset();
+    }
+    if (dr_calls % 50 == 0) {
+      dr_w = dest->words->alloc_width;
+      dr_h = dest->words->alloc_height;
+      dr_buf = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(size_t(dr_w) * dr_h * 4));
+      if (dr_buf) {
+        TransitionTextureLocked(dest->words.get(), plume::RenderTextureLayout::COPY_SOURCE);
+        cmd->copyTextureRegion(
+            plume::RenderTextureCopyLocation::PlacedFootprint(dr_buf.get(), dest->words->host_format, dr_w, dr_h, 1, dr_w),
+            plume::RenderTextureCopyLocation::Subresource(dest->words->texture.get()));
+      }
+    }
+  }
   if (split) [[unlikely]]
     gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 2));
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);

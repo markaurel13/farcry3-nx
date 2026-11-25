@@ -1273,6 +1273,145 @@ REXCVAR_DEFINE_BOOL(sasrt_stream_cache_drain, true, "SASRT/Graphics",
 // banjo-nx (package 28, banjo_renut_diag_resolve_trace): draws since the last change of targets.
 uint32_t g_trace_draws = 0;
 
+struct TraceReadback {
+  u32 dest_va = 0;
+  u32 surface_va = 0;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+  std::unique_ptr<plume::RenderBuffer> buffer;
+};
+std::vector<TraceReadback> g_trace_readbacks;
+int g_trace_readback_wait = 0;
+
+inline float TraceHalfToFloat(uint16_t h) {
+  const uint32_t sign = uint32_t(h >> 15) << 31;
+  const uint32_t exp = (h >> 10) & 0x1Fu;
+  const uint32_t mant = h & 0x3FFu;
+  uint32_t f = 0;
+  if (exp == 0) {
+    if (mant == 0)
+      f = sign;
+    else
+      return (h & 0x8000u ? -1.0f : 1.0f) * std::ldexp(float(mant), -24);
+  } else if (exp == 31) {
+    f = sign | 0x7F800000u | (mant << 13);
+  } else {
+    f = sign | ((exp + 112u) << 23) | (mant << 13);
+  }
+  return std::bit_cast<float>(f);
+}
+
+inline uint32_t TraceFormatBpp(plume::RenderFormat fmt) {
+  switch (fmt) {
+  case plume::RenderFormat::R8G8B8A8_UNORM:
+  case plume::RenderFormat::B8G8R8A8_UNORM:
+  case plume::RenderFormat::R10G10B10A2_UNORM:
+  case plume::RenderFormat::R32_FLOAT:
+  case plume::RenderFormat::R16G16_FLOAT:
+    return 4;
+  case plume::RenderFormat::R16G16B16A16_FLOAT:
+  case plume::RenderFormat::R16G16B16A16_UNORM:
+    return 8;
+  default:
+    return 0;
+  }
+}
+
+inline void TraceDecodePixel(const u8 *p, plume::RenderFormat fmt, float out[4]) {
+  out[0] = out[1] = out[2] = out[3] = 0.0f;
+  switch (fmt) {
+  case plume::RenderFormat::R8G8B8A8_UNORM:
+    out[0] = p[0] / 255.0f; out[1] = p[1] / 255.0f; out[2] = p[2] / 255.0f; out[3] = p[3] / 255.0f;
+    break;
+  case plume::RenderFormat::B8G8R8A8_UNORM:
+    out[0] = p[2] / 255.0f; out[1] = p[1] / 255.0f; out[2] = p[0] / 255.0f; out[3] = p[3] / 255.0f;
+    break;
+  case plume::RenderFormat::R10G10B10A2_UNORM: {
+    uint32_t v; std::memcpy(&v, p, 4);
+    out[0] = (v & 0x3FFu) / 1023.0f;
+    out[1] = ((v >> 10) & 0x3FFu) / 1023.0f;
+    out[2] = ((v >> 20) & 0x3FFu) / 1023.0f;
+    out[3] = ((v >> 30) & 0x3u) / 3.0f;
+    break;
+  }
+  case plume::RenderFormat::R32_FLOAT:
+    std::memcpy(&out[0], p, 4);
+    break;
+  case plume::RenderFormat::R16G16_FLOAT: {
+    uint16_t v[2]; std::memcpy(v, p, 4);
+    out[0] = TraceHalfToFloat(v[0]); out[1] = TraceHalfToFloat(v[1]);
+    break;
+  }
+  case plume::RenderFormat::R16G16B16A16_FLOAT: {
+    uint16_t v[4]; std::memcpy(v, p, 8);
+    for (int i = 0; i < 4; ++i) out[i] = TraceHalfToFloat(v[i]);
+    break;
+  }
+  case plume::RenderFormat::R16G16B16A16_UNORM: {
+    uint16_t v[4]; std::memcpy(v, p, 8);
+    for (int i = 0; i < 4; ++i) out[i] = v[i] / 65535.0f;
+    break;
+  }
+  default:
+    break;
+  }
+}
+
+void QueueTraceReadbackLocked(HostTexture *dest, u32 surface_va) {
+  if (IsDeko3D() || !dest || !dest->texture || dest->dimension != TextureDimension::Tex2D || dest->depth)
+    return;
+  const uint32_t bpp = TraceFormatBpp(dest->host_format);
+  const uint32_t w = dest->alloc_width, h = dest->alloc_height;
+  if (!bpp || !w || !h || g_trace_readbacks.size() >= 64)
+    return;
+  auto &s = State();
+  auto buf = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(size_t(w) * h * bpp));
+  if (!buf)
+    return;
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
+  s.command_list->copyTextureRegion(
+      plume::RenderTextureCopyLocation::PlacedFootprint(buf.get(), dest->host_format, w, h, 1, w),
+      plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), 0, 0));
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
+  g_trace_readbacks.push_back({dest->guest_va, surface_va, w, h, dest->host_format, std::move(buf)});
+  g_trace_readback_wait = 4;
+}
+
+void FlushTraceReadbacksLocked() {
+  if (g_trace_readbacks.empty() || --g_trace_readback_wait > 0)
+    return;
+  for (auto &rb : g_trace_readbacks) {
+    const uint32_t bpp = TraceFormatBpp(rb.format);
+    const auto *data = static_cast<const u8 *>(rb.buffer->map());
+    if (data && bpp) {
+      const uint64_t total = uint64_t(rb.width) * rb.height;
+      uint64_t nonzero = 0;
+      float mx[4] = {0, 0, 0, 0}, center[4] = {0, 0, 0, 0};
+      const uint32_t cx = rb.width / 2, cy = rb.height / 2;
+      for (uint32_t y = 0; y < rb.height; ++y) {
+        for (uint32_t x = 0; x < rb.width; ++x) {
+          float px[4];
+          TraceDecodePixel(data + (size_t(y) * rb.width + x) * bpp, rb.format, px);
+          if (px[0] != 0.0f || px[1] != 0.0f || px[2] != 0.0f)
+            ++nonzero;
+          for (int c = 0; c < 4; ++c)
+            mx[c] = std::max(mx[c], px[c]);
+          if (x == cx && y == cy)
+            std::memcpy(center, px, sizeof(center));
+        }
+      }
+      rb.buffer->unmap();
+      RGPU_INFO("[trace] readback {:08X} (from {:08X} {}x{} fmt {}): nonzero={}/{} ({:.1f}%), "
+                "center=({:.3f},{:.3f},{:.3f},{:.3f}), max=({:.3f},{:.3f},{:.3f},{:.3f})",
+                rb.dest_va, rb.surface_va, rb.width, rb.height, u32(rb.format), nonzero, total,
+                total ? 100.0 * double(nonzero) / double(total) : 0.0,
+                center[0], center[1], center[2], center[3], mx[0], mx[1], mx[2], mx[3]);
+    }
+  }
+  g_trace_readbacks.clear();
+}
+
 // A cached copy's memory: part of one of the pool's buffers.
 struct PoolSpan {
   plume::RenderBuffer *buffer = nullptr;
@@ -11854,6 +11993,12 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (vs->entry && vs->entry->textureFetchMask)
     VertexTextureBarrierLocked();  // port 161 (banjo_deko3d_vertex_texture_barrier)
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
+  if (banjo::renut_gpu::ResolveTraceOn()) {
+    RGPU_INFO("[trace] draw vs={:08X} ps={:08X} cnt={} mask={:X} zctrl={:08X} st={:08X} blend0={:08X} texmask={:X}",
+              device.U32(d3d::kDeviceOffsetVertexShader), device.U32(d3d::kDeviceOffsetPixelShader),
+              geometry.indexed ? geometry.index_count : geometry.vertex_count, key.color_mask, key.depth_control,
+              key.stencil_ref_mask, key.blend_control[0], texture_mask);
+  }
   if (!PcSkipDraw(targets.color_count, targets.depth)) {
   if (geometry.indexed) {
     // banjo-nx (2026-10-27, render thread night, A/B 38): a whole index copy is a piece of a pool chunk: the chunk bound at
@@ -13991,6 +14136,12 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   SetSampleMaskLocked(cmd, device, targets);  // port 166 (banjo_deko3d_sample_mask)
   // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
   const bool export_twice = g_ds_keys.export_twice;
+  if (banjo::renut_gpu::ResolveTraceOn()) {
+    RGPU_INFO("[trace] draw vs={:08X} ps={:08X} cnt={} mask={:X} zctrl={:08X} st={:08X} blend0={:08X} texmask={:X}",
+              device.U32(d3d::kDeviceOffsetVertexShader), device.U32(d3d::kDeviceOffsetPixelShader),
+              geometry.indexed ? geometry.index_count : geometry.vertex_count, key.color_mask, key.depth_control,
+              key.stencil_ref_mask, key.blend_control[0], texture_mask);
+  }
   if (!PcSkipDraw(targets.color_count, targets.depth)) {
   for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
   if (geometry.indexed) {
@@ -14646,6 +14797,7 @@ void AgeRanges() {
 }
 
 void AdvanceStreamCacheFrameLocked() {
+  FlushTraceReadbacksLocked();
   banjo::renut_gpu::ResolveTraceFrameStart();
   SweepUnusedTargetsLocked();  // port 145 (tw2de_nx's, banjo_renut_keep_unused_targets): nothing kept when off
   ForgetChangingRanges();  // bangaio-nx (2026-10-29, v5)
@@ -16621,6 +16773,8 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
           g_bound.layout = false;
           g_bound.viewport_set = false;
         }
+        if (banjo::renut_gpu::ResolveTraceOn())
+          QueueTraceReadbackLocked(dest, surface->guest_va);
       }
     }
   }

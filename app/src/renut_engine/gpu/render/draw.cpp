@@ -11105,19 +11105,6 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
                            u32(device.dev().m_ValuesPacket.StencilRefMask));
-  if (targets.depth && targets.color_count == 0) {
-    const u32 dc = u32(device.dev().m_ControlPacket.DepthControl);
-    if ((dc & 1) && ((dc >> 8) & 7) == 2 && ((dc >> 14) & 7) == 2) {
-      static uint32_t fc3_st_diag = 0;
-      if (fc3_st_diag < 6 || (fc3_st_diag % 200 == 0)) {
-        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:016X}",
-                  fc3_st_diag, targets.depth->guest_va, dc, u32(device.dev().m_ControlPacket.HiControl),
-                  u32(device.dev().m_ValuesPacket.StencilRefMask), u32(device.dev().m_ValuesPacket.StencilRefMaskBF),
-                  vs ? vs->hash : 0ull);
-      }
-      ++fc3_st_diag;
-    }
-  }
   // banjo-nx (2026-10-28, cache-miss audit 2): the targets' write counters the draw bumps at its end (a miss there).
   for (u32 i = 0; i < targets.color_count; ++i)
     __builtin_prefetch(&targets.colors[i]->writes);
@@ -13107,20 +13094,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
   g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
   HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask));
-  if (targets.depth && targets.color_count == 0) {
-    const u32 dc = u32(device.dev().m_ControlPacket.DepthControl);
-    if ((dc & 1) && ((dc >> 8) & 7) == 2 && ((dc >> 14) & 7) == 2) {
-      static uint32_t fc3_st_diag = 0;
-      if (fc3_st_diag < 6 || (fc3_st_diag % 200 == 0)) {
-        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:016X}",
-                  fc3_st_diag, targets.depth->guest_va, dc, u32(device.dev().m_ControlPacket.HiControl),
-                  u32(device.dev().m_ValuesPacket.StencilRefMask), u32(device.dev().m_ValuesPacket.StencilRefMaskBF),
-                  vs ? vs->hash : 0ull);
-      }
-      ++fc3_st_diag;
-    }
-  }  // kameo-nx (2026-11-03)
+                           u32(device.dev().m_ValuesPacket.StencilRefMask));  // kameo-nx (2026-11-03)
   g_handover_targets = &targets;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   if (SasrtOrderEvery() > 0 && g_sasrt_order.on &&
       (targets.width != g_sasrt_order.tw || targets.height != g_sasrt_order.th)) [[unlikely]] {
@@ -15643,6 +15617,8 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   cmd->drawInstanced(3, 1, 0, 0);
   if (stencil_entry) {
+    const char *env = std::getenv("FC3_DIAG_STENCIL_REMAP");
+    push.param1 = (env && env[0] == '1') ? 1.0f : 0.0f;
     for (uint32_t bit = 0; bit < 8; ++bit) {
       if (!stencil_entry->pipelines[bit])
         continue;

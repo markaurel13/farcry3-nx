@@ -8,7 +8,11 @@ void main(float4 position : SV_Position)
     int2 texel = int2(position.xy) + int2(g_Push.translate);
     texel.x += (texel.x % 80) < 40 ? 40 : -40;
     const float4 c = g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].Load(int3(texel, 0));
-    const uint stencil = uint(round(saturate(c.r) * 255.0));
+    uint stencil = uint(round(saturate(c.r) * 255.0));
+    if (g_Push.param1 != 0.0) {
+        if (stencil == 8u) stencil = 1u;
+        else if (stencil == 0x84u) stencil = 2u;
+    }
     if ((stencil & uint(g_Push.param0)) == 0u)
         discard;
 }

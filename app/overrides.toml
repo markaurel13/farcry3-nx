@@ -254,16 +254,16 @@ longjmp_address = 0x83615920
 # in the gap (or continues only into a registered function it branches to: "then the registered tail"),
 # ends in a terminator and reads no register that is undefined at a function entry. The comment says
 # where the pointer is stored ("pointer at") or built ("built at", inside the code range).
-"0x82346300" = { share_registers = true }
+"0x82346300" = { }
 "0x82346B14" = { share_registers = true }  # 4 instructions, pointer at 0x82240988
 "0x82346B68" = { share_registers = true }
-"0x83330320" = { share_registers = true }
-"0x836C7528" = { share_registers = true }
-"0x836D4218" = { share_registers = true }
-"0x83709470" = { share_registers = true }
-"0x839173D0" = { share_registers = true }
-"0x83A42AB0" = { share_registers = true }
-"0x83D6F358" = { share_registers = true }
+"0x83330320" = { }
+"0x836C7528" = { }
+"0x836D4218" = { }
+"0x83709470" = { }
+"0x839173D0" = { }
+"0x83A42AB0" = { }
+"0x83D6F358" = { }
 "0x829ACBF0" = { }  # 8 instructions, pointer at 0x8207A364
 "0x829ACC10" = { }  # 3 instructions, pointer at 0x8207A3B8 (+1 more)
 "0x829ACC50" = { }  # 8 instructions, pointer at 0x8207A3C4

@@ -1405,7 +1405,7 @@ void SetFence(u32 device_va) {
 
 } // namespace renut::gpu::native
 
-BANJO_RENUT_HOOK(sub_83657CE0, D3DDevice_InsertCallback_hook);  // D3DDevice_InsertCallback  // katamari-nx: N&B sub_821CAF18, signature 0.88 (next 0.59)
+BANJO_RENUT_HOOK(sub_8365CFC0, D3DDevice_InsertCallback_hook);  // fc3-nx: real D3DDevice_InsertCallback(device, type, callback, context); sub_83657CE0 was a misidentified 1-arg ownership helper
 BANJO_RENUT_HOOK(sub_83657BE0, D3DDevice_AddRef_hook);  // D3DDevice_AddRef  // katamari-nx: N&B sub_82634AD0, signature 1.00 (next 0.43)
 BANJO_RENUT_HOOK(sub_83657C90, D3DDevice_AcquireThreadOwnership_hook);  // D3DDevice_AcquireThreadOwnership  // katamari-nx: N&B sub_82634B40, signature 1.00 (next 0.78)
 BANJO_RENUT_HOOK(sub_83657CD0, D3DDevice_ReleaseThreadOwnership_hook);  // D3DDevice_ReleaseThreadOwnership  // katamari-nx: N&B sub_82634B80, signature 1.00 (next 0.46)

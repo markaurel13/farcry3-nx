@@ -15582,14 +15582,55 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   {
     static uint32_t logged = 0;
     if (logged++ < 8)
-      RGPU_INFO("[renut] EDRAM depth restore (sasrt_renut_depth_restore): depth {:08X} {}x{} gen {} from colour {:08X} {}x{} gen {} ({})",
-                depth->guest_va, depth->width, depth->height, depth->generation, color->guest_va, color->width,
-                color->height, color->generation, pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible");
+      RGPU_INFO("[renut] EDRAM depth restore (sasrt_renut_depth_restore): depth {:08X} {}x{} fmt {} has_stencil {} from colour {:08X} {}x{} fmt {} ({}, stencil_ps={}, stencil_entry={})",
+                depth->guest_va, depth->width, depth->height, int(depth->format), has_stencil, color->guest_va, color->width,
+                color->height, int(color->format), pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible",
+                stencil_ps != nullptr, stencil_entry != nullptr);
   }
   depth->restored_from_seq = color->write_seq;
   if (!pipeline || slot == kInvalidDescriptor || !framebuffer)
     return false;
   plume::RenderCommandList *cmd = s.command_list;
+  {
+    static uint32_t restore_calls = 0;
+    static std::unique_ptr<plume::RenderBuffer> diag_buf;
+    static uint32_t diag_w = 0, diag_h = 0;
+    ++restore_calls;
+    if (restore_calls == 21 && diag_buf) {
+      if (const auto *px = static_cast<const uint8_t *>(diag_buf->map())) {
+        uint32_t hist_r[256]{}, hist_a[256]{};
+        const size_t n = size_t(diag_w) * diag_h;
+        for (size_t i = 0; i < n; ++i) {
+          ++hist_r[px[i * 4 + 0]];
+          ++hist_a[px[i * 4 + 3]];
+        }
+        std::string r_str, a_str;
+        for (int pass = 0; pass < 6; ++pass) {
+          int best_r = -1, best_a = -1;
+          for (int v = 0; v < 256; ++v) {
+            if (hist_r[v] && (best_r < 0 || hist_r[v] > hist_r[best_r])) best_r = v;
+            if (hist_a[v] && (best_a < 0 || hist_a[v] > hist_a[best_a])) best_a = v;
+          }
+          if (best_r >= 0) { r_str += fmt::format(" {:02X}:{}", best_r, hist_r[best_r]); hist_r[best_r] = 0; }
+          if (best_a >= 0) { a_str += fmt::format(" {:02X}:{}", best_a, hist_a[best_a]); hist_a[best_a] = 0; }
+        }
+        RGPU_INFO("[fc3-diag] B0FCE530 color ({}x{}) top R:[{}] top A:[{}]", diag_w, diag_h, r_str, a_str);
+        diag_buf->unmap();
+      }
+      diag_buf.reset();
+    }
+    if (restore_calls == 20 && !IsDeko3D() && color->texture) {
+      diag_w = color->scale.Size(color->width);
+      diag_h = color->scale.Size(color->height);
+      diag_buf = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(size_t(diag_w) * diag_h * 4));
+      if (diag_buf) {
+        TransitionSurfaceLocked(color, plume::RenderTextureLayout::COPY_SOURCE);
+        cmd->copyTextureRegion(
+            plume::RenderTextureCopyLocation::PlacedFootprint(diag_buf.get(), color->format, diag_w, diag_h, 1, diag_w),
+            plume::RenderTextureCopyLocation::Subresource(color->texture.get()));
+      }
+    }
+  }
   TransitionSurfaceLocked(color, plume::RenderTextureLayout::SHADER_READ);
   TransitionSurfaceLocked(depth, plume::RenderTextureLayout::DEPTH_WRITE);
   cmd->setFramebuffer(framebuffer);

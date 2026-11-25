@@ -15596,30 +15596,35 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
     static std::unique_ptr<plume::RenderBuffer> diag_buf;
     static uint32_t diag_w = 0, diag_h = 0;
     ++restore_calls;
-    if (restore_calls == 21 && diag_buf) {
+    if ((restore_calls % 50 == 1) && diag_buf) {
       if (const auto *px = static_cast<const uint8_t *>(diag_buf->map())) {
-        uint32_t hist_r[256]{}, hist_a[256]{};
+        uint32_t hist_r[256]{}, hist_g[256]{}, hist_b[256]{}, hist_a[256]{};
         const size_t n = size_t(diag_w) * diag_h;
         for (size_t i = 0; i < n; ++i) {
           ++hist_r[px[i * 4 + 0]];
+          ++hist_g[px[i * 4 + 1]];
+          ++hist_b[px[i * 4 + 2]];
           ++hist_a[px[i * 4 + 3]];
         }
-        std::string r_str, a_str;
-        for (int pass = 0; pass < 6; ++pass) {
-          int best_r = -1, best_a = -1;
-          for (int v = 0; v < 256; ++v) {
-            if (hist_r[v] && (best_r < 0 || hist_r[v] > hist_r[best_r])) best_r = v;
-            if (hist_a[v] && (best_a < 0 || hist_a[v] > hist_a[best_a])) best_a = v;
+        auto top_str = [](uint32_t *h) {
+          std::string s;
+          for (int p = 0; p < 5; ++p) {
+            int best = -1;
+            for (int v = 0; v < 256; ++v)
+              if (h[v] && (best < 0 || h[v] > h[best])) best = v;
+            if (best < 0) break;
+            s += fmt::format(" {:02X}:{}", best, h[best]);
+            h[best] = 0;
           }
-          if (best_r >= 0) { r_str += fmt::format(" {:02X}:{}", best_r, hist_r[best_r]); hist_r[best_r] = 0; }
-          if (best_a >= 0) { a_str += fmt::format(" {:02X}:{}", best_a, hist_a[best_a]); hist_a[best_a] = 0; }
-        }
-        RGPU_INFO("[fc3-diag] B0FCE530 color ({}x{}) top R:[{}] top A:[{}]", diag_w, diag_h, r_str, a_str);
+          return s;
+        };
+        RGPU_INFO("[fc3-diag] call {} B0FCE530 ({}x{}) R:[{}] G:[{}] B:[{}] A:[{}]",
+                  restore_calls, diag_w, diag_h, top_str(hist_r), top_str(hist_g), top_str(hist_b), top_str(hist_a));
         diag_buf->unmap();
       }
       diag_buf.reset();
     }
-    if (restore_calls == 20 && !IsDeko3D() && color->texture) {
+    if ((restore_calls % 50 == 0) && !IsDeko3D() && color->texture) {
       diag_w = color->scale.Size(color->width);
       diag_h = color->scale.Size(color->height);
       diag_buf = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(size_t(diag_w) * diag_h * 4));

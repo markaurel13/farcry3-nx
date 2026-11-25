@@ -1358,8 +1358,8 @@ inline void TraceDecodePixel(const u8 *p, plume::RenderFormat fmt, float out[4])
   }
 }
 
-void QueueTraceReadbackLocked(HostTexture *dest, u32 surface_va) {
-  if (IsDeko3D() || !dest || !dest->texture || dest->dimension != TextureDimension::Tex2D || dest->depth)
+void QueueTraceReadbackLocked(HostTexture *dest, u32 surface_va, bool is_depth) {
+  if (IsDeko3D() || is_depth || !dest || !dest->texture || dest->dimension != TextureDimension::Tex2D)
     return;
   const uint32_t bpp = TraceFormatBpp(dest->host_format);
   const uint32_t w = dest->alloc_width, h = dest->alloc_height;
@@ -16775,7 +16775,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
           g_bound.viewport_set = false;
         }
         if (banjo::renut_gpu::ResolveTraceOn())
-          QueueTraceReadbackLocked(dest, surface->guest_va);
+          QueueTraceReadbackLocked(dest, surface->guest_va, surface->depth);
       }
     }
   }

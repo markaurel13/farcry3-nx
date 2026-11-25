@@ -11110,10 +11110,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     if ((dc & 1) && ((dc >> 8) & 7) == 2 && ((dc >> 14) & 7) == 2) {
       static uint32_t fc3_st_diag = 0;
       if (fc3_st_diag < 6 || (fc3_st_diag % 200 == 0)) {
-        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:08X}",
+        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:016X}",
                   fc3_st_diag, targets.depth->guest_va, dc, u32(device.dev().m_ControlPacket.HiControl),
                   u32(device.dev().m_ValuesPacket.StencilRefMask), u32(device.dev().m_ValuesPacket.StencilRefMaskBF),
-                  u32(device.dev().m_ProgramPacket.VertexShader));
+                  vs ? vs->hash : 0ull);
       }
       ++fc3_st_diag;
     }
@@ -13113,10 +13113,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     if ((dc & 1) && ((dc >> 8) & 7) == 2 && ((dc >> 14) & 7) == 2) {
       static uint32_t fc3_st_diag = 0;
       if (fc3_st_diag < 6 || (fc3_st_diag % 200 == 0)) {
-        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:08X}",
+        RGPU_INFO("[fc3-diag] #{} depth {:08X} dc={:08X} hi={:08X} st={:08X} stbf={:08X} vs={:016X}",
                   fc3_st_diag, targets.depth->guest_va, dc, u32(device.dev().m_ControlPacket.HiControl),
                   u32(device.dev().m_ValuesPacket.StencilRefMask), u32(device.dev().m_ValuesPacket.StencilRefMaskBF),
-                  u32(device.dev().m_ProgramPacket.VertexShader));
+                  vs ? vs->hash : 0ull);
       }
       ++fc3_st_diag;
     }

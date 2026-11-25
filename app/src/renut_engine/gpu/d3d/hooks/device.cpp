@@ -723,6 +723,20 @@ u64 D3D_InsertAsyncFence_hook(u32 device_va, u32 n_res, u32 res_ptrs,
 
 void D3D_ReleaseAsyncFence_hook(u32 /*device_va*/, u64 /*fence*/) {}
 
+// XDK 2012 64-slot async resource-release fence allocator (sub_8366C158) using
+// device+0x5F78..0x5F84 (24440..24452). Direct3D_CreateDevice_hook does not
+// allocate device+24448/24452, so unhooked sub_8366C158 writes fences and zeroes
+// directly into guest 0x00000000..0x000000FC and points resource+128 there.
+u32 D3D_InsertResourceFence_hook(u32 device_va, u32 resource_va, u32 /*flags*/) {
+  auto *res = GuestPtr<be_u32>(resource_va);
+  if (!res)
+    return 0;
+  if (u32(res[104 / 4]) & 0x40u)
+    return 0;
+  res[128 / 4] = device_va ? (device_va + 24448u) : 0u;
+  return 1;
+}
+
 // ---------------------------------------------------------------------------
 // Command buffers
 // ---------------------------------------------------------------------------
@@ -1439,3 +1453,4 @@ BANJO_RENUT_HOOK(sub_8365B548, CBlocker_Check_hook);  // D3D_CBlocker_Check  // 
 BANJO_RENUT_HOOK(sub_8365CDD0, IsFencePending_hook);  // D3DDevice_IsFencePending  // katamari-nx: N&B sub_8225D468, D3DDevice_IsFencePending: sig 0.71/0.47
 BANJO_RENUT_HOOK(sub_83658318, D3D_InsertAsyncFence_hook);  // fc3-nx: XDK 2012 32-slot async fence allocator (avoids spin on device+0x5F60)
 BANJO_RENUT_HOOK(sub_83657F20, D3D_ReleaseAsyncFence_hook);  // fc3-nx: XDK 2012 async fence slot releaser
+BANJO_RENUT_HOOK(sub_8366C158, D3D_InsertResourceFence_hook);  // fc3-nx: XDK 2012 64-slot async resource fence (avoids writing to guest 0x0)

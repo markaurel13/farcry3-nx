@@ -1,0 +1,14 @@
+// Restores one bit-plane (g_Push.param0 = 1 << bit) of the 8-bit stencil from an EDRAM depth-words colour target.
+// Matches depth_restore_ps.hlsl's 80-pixel EDRAM tile-half swap so the 8-bit stencil in word[7:0] (c.r) lands
+// on the exact pixels of the restored depth/stencil target.
+#include "utility.hlsli"
+
+void main(float4 position : SV_Position)
+{
+    int2 texel = int2(position.xy) + int2(g_Push.translate);
+    texel.x += (texel.x % 80) < 40 ? 40 : -40;
+    const float4 c = g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].Load(int3(texel, 0));
+    const uint stencil = uint(round(saturate(c.r) * 255.0));
+    if ((stencil & uint(g_Push.param0)) == 0u)
+        discard;
+}

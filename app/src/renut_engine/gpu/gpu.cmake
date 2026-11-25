@@ -317,6 +317,7 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} edram_inherit_ms_ms_ps ps_6_0)
     renut_host_shader(${TARGET} resolve_clamp_ps ps_6_0)  # sasrt-nx (2026-10-20): 16-bit fixed-point resolves
     renut_host_shader(${TARGET} depth_restore_ps ps_6_0)  # sasrt-nx (2026-10-20): the EDRAM depth restore
+    renut_host_shader(${TARGET} stencil_restore_ps ps_6_0)  # fc3-nx: restore 8-bit stencil alongside depth
     # banjo-nx (2026-10-21, banjo_renut_smaa): SMAA 1x (render/smaa.cpp; app/thirdparty/smaa, MIT).
     renut_host_shader(${TARGET} smaa_vs vs_6_0)
     renut_host_shader(${TARGET} smaa_edge_ps ps_6_0)

@@ -49,8 +49,6 @@ bool SasrtSmaaReplacesFxaa() {
 REXCVAR_DEFINE_BOOL(banjo_deko3d_variant_log, false, "Banjo/Renut",
                     "Write deko3d_variants.txt next to the executable: each graphics pipeline's vertex and pixel shader "
                     "and specialization constants (tools/deko3d_variant_cache.py builds the deko3d DKSH cache from it)");
-REXCVAR_DEFINE_BOOL(fc3_diag_disable_stencil, false, "FC3/Diagnostics",
-                    "Diagnostic bisection: disable stencil test/writes to test whether lost EDRAM stencil is blocking deferred lighting");
 #include <xxhash.h>
 #include <cstdio>  // banjo-nx (2026-10-20): the pipeline list file
 #if defined(__SWITCH__)
@@ -395,8 +393,6 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
         sasrt::gpu_round::g_census_stencil_noop.fetch_add(1, std::memory_order_relaxed);
       }
     }
-    if (REXCVAR_GET(fc3_diag_disable_stencil))
-      desc.stencilEnabled = false;
   }
   // sasrt-nx (2026-11-11, port 82; its GPU list's row 4; UNTESTED): the census's count of the pipelines that cull both
   // faces (render/draw.cpp leaves out the triangle draws that would use them, sasrt_gpu_skip_cull_both).

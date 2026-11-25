@@ -388,6 +388,8 @@ bool AnswerOcclusionQuery(u32 query) {
   }                                                                                                               \
   BANJO_RENUT_HOOK(subroutine, renut_query_get_data_##subroutine)
 
+RENUT_D3DQUERY_GETDATA_HOOK(sub_83663B90);  // fc3-nx: D3DQuery_GetData (0xFFFFFEED sentinel)
+
 // Render states, by their index in N&B's table (off_82E506F0).
 BANJO_RENUT_HOOK(sub_8365F518, SetRenderStateHook<10>);  // D3DDevice_SetRenderState_ZEnable  // katamari-nx: N&B sub_82635740, render state 10 setter (state tables, this game index 10)
 BANJO_RENUT_HOOK(sub_8365F588, SetRenderStateHook<11>);  // D3DDevice_SetRenderState_ZFunc  // katamari-nx: N&B sub_821CB040, render state 11 setter (state tables, this game index 11)

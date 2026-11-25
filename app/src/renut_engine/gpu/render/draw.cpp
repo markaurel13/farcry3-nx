@@ -59,17 +59,20 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 // renut-ultimate: the host shaders this file makes itself (sasrt-nx's 16-bit fixed-point resolve).
 #include "host_shaders/resolve_clamp_ps.spirv.h"
 #include "host_shaders/depth_restore_ps.spirv.h"
+#include "host_shaders/stencil_restore_ps.spirv.h"
 #include "host_shaders/smaa_vs.spirv.h"  // port 179 (banjo_renut_edram_carry): the UI upscale's bilinear pass
 #include "host_shaders/ui_upscale_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
 #include "host_shaders/resolve_clamp_ps.deko3d.h"
 #include "host_shaders/depth_restore_ps.deko3d.h"
+#include "host_shaders/stencil_restore_ps.deko3d.h"
 #include "host_shaders/smaa_vs.deko3d.h"
 #include "host_shaders/ui_upscale_ps.deko3d.h"
 #endif
 #if defined(_WIN32)
 #include "host_shaders/resolve_clamp_ps.dxil.h"
 #include "host_shaders/depth_restore_ps.dxil.h"
+#include "host_shaders/stencil_restore_ps.dxil.h"
 #include "host_shaders/smaa_vs.dxil.h"
 #include "host_shaders/ui_upscale_ps.dxil.h"
 #endif

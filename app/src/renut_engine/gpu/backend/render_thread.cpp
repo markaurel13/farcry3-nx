@@ -236,6 +236,7 @@ uint64_t g_items_queued = 0;
 std::atomic<uint64_t> g_items_done{0};  // blur-nx (2026-11-17, audit #12): see g_done_waiters
 uint64_t g_frames_queued = 0;
 uint64_t g_frames_done = 0;
+std::atomic<uint32_t> g_async_waiting{0};
 uint64_t g_fences_done = 0;  // fence completions written, plus callbacks reached
 uint64_t g_callbacks_reached = 0;
 uint64_t g_callbacks_run = 0;
@@ -791,7 +792,8 @@ uint64_t QueueFrame(std::function<void()> work) {
   ++g_done_waiters;  // banjo-nx (from sa2-nx) (banjo_renut_done_notify_waiters)
   g_done_cv.wait(lock, [] {
     static const uint64_t ahead = std::min<uint64_t>(uint64_t(REXCVAR_GET(rr6_frames_ahead)), kMaxFramesAhead);  // rr6-nx
-    return !g_running || g_stopping || g_frames_queued - g_frames_done <= ahead;
+    const uint64_t limit = g_async_waiting.load(std::memory_order_acquire) > 0 ? ahead + 4 : ahead;
+    return !g_running || g_stopping || g_frames_queued - g_frames_done <= limit;
   });
   --g_done_waiters;
   const uint64_t done = g_frames_done;
@@ -835,6 +837,18 @@ void Drain() {
   ++g_done_waiters;  // banjo-nx (from sa2-nx) (banjo_renut_done_notify_waiters)
   g_done_cv.wait(lock, [target] { return !g_running || g_items_done >= target; });
   --g_done_waiters;
+}
+
+void NotifyAsyncWaiting(int delta) {
+  if (delta > 0) {
+    {
+      std::lock_guard lock(g_mutex);
+      g_async_waiting.fetch_add(uint32_t(delta), std::memory_order_acq_rel);
+    }
+    g_done_cv.notify_all();
+  } else if (delta < 0) {
+    g_async_waiting.fetch_sub(uint32_t(-delta), std::memory_order_acq_rel);
+  }
 }
 
 WaitScope::WaitScope() : start_(Clock::now()), counted_(t_render_thread) {}

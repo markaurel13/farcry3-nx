@@ -4584,6 +4584,10 @@ void QueueRunAsyncCommandBuffer(u32 device_va, u32 command_buffer_va) {
     {
       std::unique_lock lock(g_async_mutex);
       if (!aslot->ready) {
+        struct AsyncWaitGuard {
+          AsyncWaitGuard() { render_thread::NotifyAsyncWaiting(1); }
+          ~AsyncWaitGuard() { render_thread::NotifyAsyncWaiting(-1); }
+        } wait_guard;
         g_async_cv.wait_for(lock, std::chrono::milliseconds(500), [&] { return aslot->ready; });
       }
       if (!aslot->ready) {

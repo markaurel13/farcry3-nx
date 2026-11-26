@@ -78,6 +78,10 @@ uint64_t FramesDone();
 // Waits until everything queued so far has run.
 void Drain();
 
+// fc3-nx: Tracks when the render thread is blocked waiting for an async
+// command buffer patch so QueueFrame does not deadlock the producer thread.
+void NotifyAsyncWaiting(int delta);
+
 // The render thread blocked (on a GPU fence, for a back buffer, in a present
 // held to the display's refresh) for the scope: not work, so not counted in
 // its busy time (frame_stats' Render). Nothing on other threads.

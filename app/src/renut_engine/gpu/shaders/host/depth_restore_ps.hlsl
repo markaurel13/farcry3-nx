@@ -25,8 +25,12 @@ float main(float4 position : SV_Position) : SV_Depth
         return g_Push.param1;
     int2 texel = int2(position.xy) + int2(g_Push.translate);
     // The other 40-pixel half of the texel's 80-pixel EDRAM tile column (scaled by host resolution).
+    // Avoid integer % by non-constant divisor (uam rejects non-constant integer div/mod).
     const int half_col = max(1, int(round(40.0 * g_Push.scale.x)));
-    texel.x += (texel.x % (half_col * 2)) < half_col ? half_col : -half_col;
+    const int full_col = half_col * 2;
+    const int col_idx = int(floor((float(texel.x) + 0.5) / float(full_col)));
+    const int rem = texel.x - col_idx * full_col;
+    texel.x += rem < half_col ? half_col : -half_col;
     const float4 c = g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].Load(int3(texel, 0));
     const uint4 b = uint4(round(saturate(c) * 255.0));
     const uint word = b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);

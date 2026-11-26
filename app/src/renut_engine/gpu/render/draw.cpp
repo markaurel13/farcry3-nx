@@ -9897,24 +9897,33 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
 
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
-void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
-             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
-             const ViewportState &vp, u32 pred) {
+bool DrawLogFrameActive(uint64_t *out_frame = nullptr) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
   if (at <= 0)
-    return;
+    return false;
   static const auto start = std::chrono::steady_clock::now();
   static uint64_t first_frame = 0;
-  static uint32_t ordinal = 0;
-  static uint64_t ordinal_frame = 0;
   const uint64_t frame = TextureFrameLocked();
   if (!first_frame) {
     if (std::chrono::steady_clock::now() - start < std::chrono::seconds(at))
-      return;
+      return false;
     first_frame = frame + 1;  // from the next whole frame
   }
   if (frame < first_frame || frame > first_frame + 1)
+    return false;
+  if (out_frame)
+    *out_frame = frame;
+  return true;
+}
+
+void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
+             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
+             const ViewportState &vp, u32 pred) {
+  uint64_t frame = 0;
+  if (!DrawLogFrameActive(&frame))
     return;
+  static uint32_t ordinal = 0;
+  static uint64_t ordinal_frame = 0;
   if (frame != ordinal_frame) {
     ordinal_frame = frame;
     ordinal = 0;
@@ -14995,6 +15004,11 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
       ++g_clear_repeats;
     else
       cmd->clearColor(i, clear_color, &host_rect, 1);
+    if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+      RGPU_INFO("[drawlog] frame {} clear color {:08X} ({}x{}) rect ({},{})-({},{}) whole={} repeat={}", dl_frame,
+                c->guest_va, c->width, c->height, rect.left, rect.top, rect.right, rect.bottom, is_whole ? 1 : 0,
+                repeat ? 1 : 0);
+    }
     c->clear_known = is_whole;
     c->clear_generation = c->generation;
     c->clear_writes = c->writes;
@@ -15616,6 +15630,10 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
                 color->height, color->generation, pipeline && slot != kInvalidDescriptor && framebuffer ? "drawn" : "not possible");
   }
   depth->restored_from_seq = color->write_seq;
+  if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+    RGPU_INFO("[drawlog] frame {} restore_depth {:08X} ({}x{}) from {:08X} ({}x{})", dl_frame, depth->guest_va,
+              depth->width, depth->height, color->guest_va, color->width, color->height);
+  }
   if (!pipeline || slot == kInvalidDescriptor || !framebuffer)
     return false;
   plume::RenderCommandList *cmd = s.command_list;
@@ -16412,6 +16430,12 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
           banjo::renut_gpu::CountSkippedResolve(true);
         } else if (skip_unread || HandOverResolveLocked(surface, dest, src, dest_x, dest_y, words) ||
                    ResolveDepth(surface, dest, src, dest_x, dest_y, words)) {
+          if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+            RGPU_INFO("[drawlog] frame {} resolve_depth {:08X} ({}x{}) -> {:08X} ({}x{}) src=({},{})-({},{}) dst=({},{}) skip={} handover={}",
+                      dl_frame, surface->guest_va, surface->width, surface->height, dest->guest_va, dest->width,
+                      dest->height, src.x1, src.y1, src.x2, src.y2, dest_x, dest_y, skip_unread ? 1 : 0,
+                      dest->handed_from ? 1 : 0);
+          }
           dest->depth_skipped = skip_unread;  // vivapinata-nx (2026-11-12)
           if (skip_unread)
             banjo::renut_gpu::CountDepthResolveSkip(0);
@@ -16478,6 +16502,11 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
         banjo::renut_gpu::CountSkippedResolve(false);
       } else if (fits && slice == 0 && z == 0 && dest_level == 0 && exp_bias == 0 &&
                  HandOverResolveLocked(surface, dest, src, dest_x, dest_y, false)) {
+        if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+          RGPU_INFO("[drawlog] frame {} resolve_color_handover {:08X} ({}x{}) -> {:08X} ({}x{}) src=({},{})-({},{}) dst=({},{})",
+                    dl_frame, surface->guest_va, surface->width, surface->height, dest->guest_va, dest->width,
+                    dest->height, src.x1, src.y1, src.x2, src.y2, dest_x, dest_y);
+        }
         // kameo-nx (2026-11-03, banjo_deko3d_color_handover): left in the target's image; the target stays bound
         // (banjo_deko3d_resolve_keeps_target): nothing was drawn and no target changed.
         dest->resolve_signature = sig;
@@ -16491,6 +16520,11 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
         const uint64_t prev_sig = dest->resolve_signature;  // vivapinata-nx (2026-11-12, A/B 87): what dest held before
         dest->resolve_signature = sig;
         g_bound.framebuffer = nullptr;
+        if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+          RGPU_INFO("[drawlog] frame {} resolve_color {:08X} ({}x{}) -> {:08X} ({}x{}) src=({},{})-({},{}) dst=({},{})",
+                    dl_frame, surface->guest_va, surface->width, surface->height, dest->guest_va, dest->width,
+                    dest->height, src.x1, src.y1, src.x2, src.y2, dest_x, dest_y);
+        }
         // The destination is of the surface's scale.
         plume::RenderRect rect =
             ScaleRect(plume::RenderRect(src.x1, src.y1, src.x2, src.y2), surface->scale);

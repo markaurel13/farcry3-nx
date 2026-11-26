@@ -93,6 +93,8 @@ REXCVAR_DEFINE_BOOL(banjo_renut_pc_skip_depth_only, false, "Banjo/Diagnostics",
                     "PC diagnostic: skip depth-only draws (e.g. shadow maps) to speed up software rendering.");
 REXCVAR_DEFINE_BOOL(banjo_renut_pc_skip_3d, false, "Banjo/Diagnostics",
                     "PC diagnostic: skip 3D draws that bind a depth target (keeps 2D/UI/menus at full speed).");
+REXCVAR_DEFINE_BOOL(fc3_diag_stencil_remap, false, "FC3/Diagnostics",
+                    "Diagnostic bisection: remap restored G-Buffer stencil 0x08->2, 0x84->1 (same as FC3_DIAG_STENCIL_REMAP=1).");
 static inline bool PcSkipDraw(uint32_t color_count, const void *depth) {
 #if !defined(PLUME_DEKO3D)
   static const bool skip_depth_only = REXCVAR_GET(banjo_renut_pc_skip_depth_only);
@@ -15635,7 +15637,7 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   cmd->drawInstanced(3, 1, 0, 0);
   if (stencil_entry) {
     const char *env = std::getenv("FC3_DIAG_STENCIL_REMAP");
-    push.param1 = (env && env[0] == '1') ? 1.0f : 0.0f;
+    push.param1 = (REXCVAR_GET(fc3_diag_stencil_remap) || (env && env[0] == '1')) ? 1.0f : 0.0f;
     for (uint32_t bit = 0; bit < 8; ++bit) {
       if (!stencil_entry->pipelines[bit])
         continue;

@@ -13708,28 +13708,6 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     const SasrtSpecWords words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets);
     std::memcpy(key.sasrt_words, words.w, sizeof(words.w));
   }
-  if (banjo::renut_gpu::DiagGpuShadersOn() && ps_entry &&
-      (ps_entry->hash == 0xDDF57F151C09F70Eull || ps_entry->hash == 0xF23C74A48DB412A2ull ||
-       ps_entry->hash == 0x4F4DDD20DA9B5C04ull || ps_entry->hash == 0x0700FEDD7F79BACEull)) {
-    static u32 fc3_logged_mask = 0;
-    const u32 idx = ps_entry->hash == 0xDDF57F151C09F70Eull ? 1u
-                  : ps_entry->hash == 0xF23C74A48DB412A2ull ? 2u
-                  : ps_entry->hash == 0x4F4DDD20DA9B5C04ull ? 4u : 8u;
-    if ((fc3_logged_mask & idx) == 0) {
-      fc3_logged_mask |= idx;
-      RGPU_INFO("[FC3DIAG] PS {:016X} fetchMask={:#x} plain926={:#x} w12..15={:#x},{:#x},{:#x},{:#x}",
-                  ps_entry->hash, ps_entry->textureFetchMask, key.fetch_pad,
-                  key.sasrt_words[12], key.sasrt_words[13], key.sasrt_words[14], key.sasrt_words[15]);
-      for (u32 bits = ps_entry->textureFetchMask & ~key.fetch_pad & 0x7FFFFFFFu; bits; bits &= bits - 1) {
-        const u32 r = u32(std::countr_zero(bits));
-        RGPU_INFO("[FC3DIAG]   non-plain r={} samp={:#x} tex0={:#x} tex1={:#x} tex2={:#x}",
-                    r, sc.sampler_indices[r] & 0x000FE000u,
-                    sc.texture_indices[0][r] & 0x03F00000u,
-                    sc.texture_indices[1][r] & 0x03F00000u,
-                    sc.texture_indices[2][r] & 0x03F00000u);
-      }
-    }
-  }
   if (reuse_on) {
     reuse.seq = hint.seq;
     reuse.vs_entry = vs->entry;

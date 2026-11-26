@@ -3199,6 +3199,152 @@ def pass_clamp7e3(text):
     return insert_globals(insert_before_main(text, CLAMP7E3_FN), CLAMP7E3_DECL)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# pass: gather5x5 — replace 25 scalar texture() taps of a 5x5 shadow PCF filter (dx, dy in -2..2) that only read .x
+# with 8 textureGather(..., 0) + 1 texture().x (9 TMU ops instead of 25). Same texel values (1x1 nearest/point taps).
+
+_G5_OFF_RE = re.compile(
+    r'^([ \t]*)vec4 (_\d+) = texture\((dk_tex_b\d+), (_\d+\.[xyzw]{2}) \+ '
+    r'\(vec2\((-?\d+\.0)(?:, (-?\d+\.0))?\) / (vec2\(uvec2\(roundEven\([^\n]+?\)\)\))\)\);$',
+    re.M,
+)
+_G5_CTR_RE = re.compile(
+    r'^([ \t]*)vec4 (_\d+) = texture\((dk_tex_b\d+), (_\d+\.[xyzw]{2})\);$',
+    re.M,
+)
+_G5_NEEDED = {(dx, dy) for dx in range(-2, 3) for dy in range(-2, 3)}
+
+
+def _g5_only_x(text, var, decl_end, depth=0):
+    """Return True if every read of `var` after `decl_end` only reads `.x` (directly or via `_out = var;`)."""
+    if depth > 2:
+        return False
+    # Inspect all uses of var outside its declaration line.
+    after = text[decl_end:]
+    for m in re.finditer(r'\b' + re.escape(var) + r'\b', after):
+        tail = after[m.end():m.end() + 16]
+        if tail.startswith('.x') and (len(tail) == 2 or not (tail[2].isalnum() or tail[2] == '_')):
+            continue
+        # Allow `else { _out = var; }` style direct copy if _out itself only reads .x.
+        pre = after[max(0, m.start() - 32):m.start()]
+        mc = re.search(r'\b(_\d+)\s*=\s*$', pre)
+        if mc and tail.startswith(';'):
+            out_var = mc.group(1)
+            if re.search(r'\b' + re.escape(out_var) + r'\.[xyzw]*[yzw]\b', text):
+                return False
+            # Ensure out_var is only used with .x (aside from writes into it).
+            for mo in re.finditer(r'\b' + re.escape(out_var) + r'\b', after):
+                opre = after[max(0, mo.start() - 16):mo.start()]
+                otail = after[mo.end():mo.end() + 16]
+                if otail.lstrip().startswith('=') and not otail.lstrip().startswith('=='):
+                    continue
+                if re.search(r'\bvec4\s+$', opre) and otail.startswith(';'):
+                    continue
+                if otail.startswith('.x') and (len(otail) == 2 or not (otail[2].isalnum() or otail[2] == '_')):
+                    continue
+                return False
+            continue
+        return False
+    return True
+
+
+def pass_gather5x5(text):
+    if 'gl_Position' in text or 'texture(' not in text:
+        return text
+    groups = {}
+    for m in _G5_OFF_RE.finditer(text):
+        indent, var, tex, uv = m.group(1), m.group(2), m.group(3), m.group(4)
+        dx = int(float(m.group(5)))
+        dy = int(float(m.group(6))) if m.group(6) else dx
+        if not (-2 <= dx <= 2 and -2 <= dy <= 2):
+            continue
+        groups.setdefault((tex, uv), {'offs': [], 'ctrs': []})['offs'].append(
+            (m.start(), m.end(), indent, var, (dx, dy), m.group(7))
+        )
+    if not groups:
+        return text
+    for m in _G5_CTR_RE.finditer(text):
+        key = (m.group(3), m.group(4))
+        if key in groups:
+            groups[key]['ctrs'].append((m.start(), m.end(), m.group(1), m.group(2), (0, 0), None))
+
+    edits = []
+    gidx = 0
+    for (tex, uv), g in sorted(groups.items(), key=lambda kv: kv[1]['offs'][0][0]):
+        offs = g['offs']
+        sizes = {item[5] for item in offs}
+        if len(sizes) != 1:
+            continue
+        seen_xy = [item[4] for item in offs]
+        if len(seen_xy) != 24 or len(set(seen_xy)) != 24 or (0, 0) in seen_xy:
+            continue
+        min_pos = min(item[0] for item in offs)
+        max_pos = max(item[1] for item in offs)
+        ctrs_in_span = [c for c in g['ctrs'] if min_pos <= c[0] <= max_pos]
+        if len(ctrs_in_span) == 1:
+            ctr = ctrs_in_span[0]
+        elif len(g['ctrs']) == 1:
+            ctr = g['ctrs'][0]
+        else:
+            continue
+        all_taps = sorted(offs + [ctr], key=lambda item: item[0])
+        if {item[4] for item in all_taps} != _G5_NEEDED:
+            continue
+        if not all(_g5_only_x(text, item[3], item[1]) for item in all_taps):
+            continue
+
+        size_expr = next(iter(sizes))
+        first_indent = all_taps[0][2]
+        pfx = f'dk_g5_{gidx}'
+        gidx += 1
+        setup = (
+            f'{first_indent}vec2 {pfx}_sz = {size_expr};\n'
+            f'{first_indent}vec2 {pfx}_inv = vec2(1.0) / {pfx}_sz;\n'
+            f'{first_indent}vec2 {pfx}_base = (floor({uv} * {pfx}_sz) + vec2(0.5)) * {pfx}_inv;\n'
+            f'{first_indent}vec4 {pfx}_00 = textureGather({tex}, {pfx}_base + vec2(-1.5, -1.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_10 = textureGather({tex}, {pfx}_base + vec2( 0.5, -1.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_01 = textureGather({tex}, {pfx}_base + vec2(-1.5,  0.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_11 = textureGather({tex}, {pfx}_base + vec2( 0.5,  0.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_20 = textureGather({tex}, {pfx}_base + vec2( 2.5, -1.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_21 = textureGather({tex}, {pfx}_base + vec2( 2.5,  0.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_02 = textureGather({tex}, {pfx}_base + vec2(-1.5,  2.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}vec4 {pfx}_12 = textureGather({tex}, {pfx}_base + vec2( 0.5,  2.5) * {pfx}_inv, 0);\n'
+            f'{first_indent}float {pfx}_22 = texture({tex}, {pfx}_base + vec2( 2.0,  2.0) * {pfx}_inv).x;\n'
+        )
+        coord_map = {
+            (-2, -2): f'{pfx}_00.w', (-1, -2): f'{pfx}_00.z', (-1, -1): f'{pfx}_00.y', (-2, -1): f'{pfx}_00.x',
+            ( 0, -2): f'{pfx}_10.w', ( 1, -2): f'{pfx}_10.z', ( 1, -1): f'{pfx}_10.y', ( 0, -1): f'{pfx}_10.x',
+            (-2,  0): f'{pfx}_01.w', (-1,  0): f'{pfx}_01.z', (-1,  1): f'{pfx}_01.y', (-2,  1): f'{pfx}_01.x',
+            ( 0,  0): f'{pfx}_11.w', ( 1,  0): f'{pfx}_11.z', ( 1,  1): f'{pfx}_11.y', ( 0,  1): f'{pfx}_11.x',
+            ( 2, -2): f'{pfx}_20.w', ( 2, -1): f'{pfx}_20.x',
+            ( 2,  0): f'{pfx}_21.w', ( 2,  1): f'{pfx}_21.x',
+            (-2,  2): f'{pfx}_02.w', (-1,  2): f'{pfx}_02.z',
+            ( 0,  2): f'{pfx}_12.w', ( 1,  2): f'{pfx}_12.z',
+            ( 2,  2): f'{pfx}_22',
+        }
+        for k, (s, e, indent, var, xy, _) in enumerate(all_taps):
+            rep = f'{indent}vec4 {var} = vec4({coord_map[xy]}, 0.0, 0.0, 0.0);'
+            if k == 0:
+                rep = setup + rep
+            edits.append((s, e, rep))
+
+    if not edits:
+        return text
+    edits.sort(key=lambda x: x[0])
+    # Guard against overlapping spans across groups.
+    for idx in range(len(edits) - 1):
+        if edits[idx][1] > edits[idx + 1][0]:
+            return text
+    out = []
+    pos = 0
+    for s, e, rep in edits:
+        out.append(text[pos:s])
+        out.append(rep)
+        pos = e
+    out.append(text[pos:])
+    return ''.join(out)
+
+
 PASSES = [
     ('scalecodes', pass_scalecodes),
     ('scale1', pass_scale1),
@@ -3235,6 +3381,7 @@ PASSES = [
     ('fetchconv', pass_fetchconv),  # sasrt-nx (2026-11-09): the fifth GPU round, constants 950-957
     ('onex', pass_onex),  # sasrt-nx (2026-11-08): the GPU round, constant 926 bit 31
     ('onexsize', pass_onexsize),  # vivapinata-nx (2026-11-12): the shader round, after onex
+    ('gather5x5', pass_gather5x5),  # fc3-nx (2026-11-26): 25-tap 5x5 PCF -> 8 textureGather + 1 texture
     ('noearly', pass_noearly),  # vivapinata-nx (2026-11-12): the shader round, constant 976 (A/B 151)
     ('earlykill', pass_earlykill),  # vivapinata-nx (2026-11-12): the shader round, constant 977 (A/B 152)
     ('facesign', pass_facesign),  # sasrt-nx (2026-11-08): the GPU round, constant 928

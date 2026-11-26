@@ -126,7 +126,7 @@ jobs:
           path: |
             app/out/pc/renut_gpu/shader_cache.cpp
             out/deko3d_shaders/spirv
-          key: shader-cache-switch-v1-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/gpu.cmake', 'tools/renut_early_alpha.py', 'tools/early_alpha.py') }}
+          key: shader-cache-switch-v1-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/gpu.cmake', 'tools/deko3d_glsl_opt.py', 'tools/renut_early_alpha.py', 'tools/early_alpha.py') }}
 
       - name: Configure CMake (Linux PC)
         run: |

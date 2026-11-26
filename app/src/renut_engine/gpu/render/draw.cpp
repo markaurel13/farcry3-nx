@@ -9898,7 +9898,8 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
-             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count) {
+             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
+             const ViewportState &vp, u32 pred) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
   if (at <= 0)
     return;
@@ -9919,14 +9920,16 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
     ordinal = 0;
   }
   const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
-  RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
-            "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}",
+  RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {:08X} {}x{} fmt {} "
+            "x{} depth {:08X} {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {} vp=({:.0f},{:.0f},{:.0f}x{:.0f}) sc=({},{},{},{}) pred={:08X}",
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
-            geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
-            c0 ? int(c0->format) : -1, targets.color_count, targets.depth ? int(targets.depth->format) : -1,
+            geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->guest_va : 0, c0 ? c0->width : 0,
+            c0 ? c0->height : 0, c0 ? int(c0->format) : -1, targets.color_count,
+            targets.depth ? targets.depth->guest_va : 0, targets.depth ? int(targets.depth->format) : -1,
             key.depth_control, key.blend_control[0], key.color_mask, key.alpha_to_coverage, sc.vertex_fetch_bytes,
-            export_count);
+            export_count, vp.viewport.x, vp.viewport.y, vp.viewport.width, vp.viewport.height, vp.scissor.left,
+            vp.scissor.top, vp.scissor.right, vp.scissor.bottom, pred);
 }
 
 #if defined(PLUME_DEKO3D)
@@ -13985,7 +13988,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   static const bool draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) ||
                                REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0;
   if (draw_log)
-    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
+    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count, viewport,
+            device.U32(d3d::kDeviceOffsetPredication) & g_replay_predication);
   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): the targets this draw can write.
   for (u32 i = 0; i < targets.color_count && i < key.color_count; ++i)
     if ((key.color_mask >> (4 * i)) & 0xF) {

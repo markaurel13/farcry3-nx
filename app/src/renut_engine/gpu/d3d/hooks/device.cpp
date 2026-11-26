@@ -922,6 +922,15 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
     if (i < 64 || (i % 256) == 0)
       RGPU_INFO("[FC3DIAG] BeginCommandBuffer #{} device {:08X} buffer {:08X} flags {:X} tiles {}", i, device_va,
                 command_buffer, flags, tile_count);
+    if ((flags & 3) && tile_count > 0) {
+      static std::atomic<uint32_t> tn{0};
+      if (tn.fetch_add(1) < 16) {
+        const auto *rects = GuestPtr<const be_u32>(tiling_rects);
+        for (u32 ti = 0; rects && ti < std::min(tile_count, 4u); ++ti)
+          RGPU_INFO("[FC3DIAG]   tile[{}] = ({},{})-({},{})", ti, u32(rects[ti * 4]), u32(rects[ti * 4 + 1]),
+                    u32(rects[ti * 4 + 2]), u32(rects[ti * 4 + 3]));
+      }
+    }
   }
   if (begin_logged < 8) {
     ++begin_logged;

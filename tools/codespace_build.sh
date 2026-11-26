@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+JOBS="${JOBS:-$(nproc)}"
+SWITCH_ONLY=0
+FORCE_SHADERS=0
+UAM_FLAGS="${UAM_FLAGS:-77247}"
+
+for arg in "$@"; do
+  case "$arg" in
+    --switch-only) SWITCH_ONLY=1 ;;
+    --shaders) FORCE_SHADERS=1 ;;
+    -h|--help)
+      echo "Usage: $0 [--switch-only] [--shaders]"
+      echo "  --switch-only : Skip Stage 1 PC build & host shader prep; rebuild Switch NRO only."
+      echo "  --shaders     : Force regenerate deko3d GLSL package + DKSH cache."
+      exit 0
+      ;;
+    *) echo "Unknown option: $arg"; exit 1 ;;
+  esac
+done
+
+echo "=== FC3-NX Build (jobs=$JOBS, switch_only=$SWITCH_ONLY, force_shaders=$FORCE_SHADERS, uam_flags=$UAM_FLAGS) ==="
+
+# 1. DXC for XenosRecomp
+DXC_BIN="app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux"
+DXC_LIB="app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64/libdxcompiler.so"
+if [ ! -x "$DXC_BIN" ] || [ ! -f "$DXC_LIB" ]; then
+  echo "[1/5] Installing DXC Linux binaries..."
+  mkdir -p "$(dirname "$DXC_BIN")" "$(dirname "$DXC_LIB")"
+  curl -sL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz -o /tmp/dxc.tar.gz
+  tar -xzf /tmp/dxc.tar.gz -C /tmp ./lib/libdxcompiler.so ./bin/dxc
+  mv /tmp/lib/libdxcompiler.so "$DXC_LIB"
+  mv /tmp/bin/dxc "$DXC_BIN"
+  chmod +x "$DXC_BIN"
+  rm -rf /tmp/dxc.tar.gz /tmp/lib /tmp/bin
+fi
+
+if [ "$SWITCH_ONLY" = "0" ]; then
+  # 2. Assets & shader capture
+  mkdir -p app/assets out
+  if [ -f app/shader_capture.tar.gz ] && [ ! -d app/out/pc/shader_capture ]; then
+    echo "[2/5] Extracting app/shader_capture.tar.gz..."
+    mkdir -p app/out/pc/shader_capture
+    tar -xzf app/shader_capture.tar.gz -C app/out/pc/shader_capture
+  fi
+  if [ ! -f app/assets/default.xex ]; then
+    if [ -f assets/game_root/default.xex ]; then
+      cp assets/game_root/default.xex app/assets/default.xex
+      [ -f assets/game_root/shadersobj.dat ] && cp assets/game_root/shadersobj.dat app/assets/shadersobj.dat
+    elif command -v gh >/dev/null 2>&1 && gh release view xex-assets >/dev/null 2>&1; then
+      echo "Downloading default.xex from private release 'xex-assets'..."
+      gh release download xex-assets -p "default.xex" -D app/assets
+      gh release download xex-assets -p "shadersobj.dat" -D app/assets || true
+    else
+      echo "ERROR: app/assets/default.xex not found. Copy default.xex into app/assets/ or authenticate 'gh auth login'."
+      exit 1
+    fi
+  fi
+
+  # 3. Stage 1 PC build (needed for codegen + spirv + shader_cache_switch)
+  echo "[3/5] Configuring & building Stage 1 (PC Linux renut)..."
+  CC_BIN="$(command -v clang-20 || command -v clang)"
+  CXX_BIN="$(command -v clang++-20 || command -v clang++)"
+  LD_FLAG=""
+  if command -v lld-20 >/dev/null 2>&1; then
+    LD_FLAG="-fuse-ld=lld-20"
+  elif command -v ld.lld >/dev/null 2>&1; then
+    LD_FLAG="-fuse-ld=lld"
+  fi
+  GLSLANG_BIN="$(command -v glslangValidator)"
+
+  git -c safe.directory='*' checkout -- app/generated/rexglue.cmake 2>/dev/null || true
+  if [ -f app/generated/sources.cmake ]; then
+    touch app/generated/codegen.build.stamp
+  fi
+
+  export CCACHE_DIR="$ROOT/.ccache"
+  export REXGLUE_DUMP_IMAGE="$ROOT/out/renut_image.bin"
+
+  cmake -B app/out/pc -S app -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER="$CC_BIN" \
+    -DCMAKE_CXX_COMPILER="$CXX_BIN" \
+    -DCMAKE_C_FLAGS="-march=x86-64-v2" \
+    -DCMAKE_CXX_FLAGS="-march=x86-64-v2 -Xclang -fno-pch-timestamp" \
+    ${LD_FLAG:+-DCMAKE_EXE_LINKER_FLAGS="$LD_FLAG" -DCMAKE_SHARED_LINKER_FLAGS="$LD_FLAG"} \
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+    -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+    -DBANJO_RENUT_RENDERER=ON \
+    -DREXGLUE_RECOMP_DEBUG_INFO=none \
+    -DBANJO_GLSLANG_VALIDATOR="$GLSLANG_BIN" \
+    -DPython3_EXECUTABLE=/usr/bin/python3 \
+    -DPYTHON_EXECUTABLE=/usr/bin/python3 \
+    -DREXSDK_DIR="$ROOT/sdk"
+
+  if [ ! -f app/generated/sources.cmake ]; then
+    cmake --build app/out/pc --target renut_codegen -j"$JOBS"
+    cmake -B app/out/pc -S app -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER="$CC_BIN" \
+      -DCMAKE_CXX_COMPILER="$CXX_BIN" \
+      -DCMAKE_C_FLAGS="-march=x86-64-v2" \
+      -DCMAKE_CXX_FLAGS="-march=x86-64-v2 -Xclang -fno-pch-timestamp" \
+      ${LD_FLAG:+-DCMAKE_EXE_LINKER_FLAGS="$LD_FLAG" -DCMAKE_SHARED_LINKER_FLAGS="$LD_FLAG"} \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DBANJO_RENUT_RENDERER=ON \
+      -DREXGLUE_RECOMP_DEBUG_INFO=none \
+      -DBANJO_GLSLANG_VALIDATOR="$GLSLANG_BIN" \
+      -DPython3_EXECUTABLE=/usr/bin/python3 \
+      -DPYTHON_EXECUTABLE=/usr/bin/python3 \
+      -DREXSDK_DIR="$ROOT/sdk"
+  fi
+
+  python3 - <<'PY'
+import glob, re
+for path in sorted(glob.glob("app/generated/renut_recomp.*.cpp")):
+    txt = open(path, "r", encoding="utf-8").read()
+    if "goto loc_83494048;" in txt and "loc_83494048:" not in txt:
+        m = re.search(r"DEFINE_REX_FUNC\(sub_83493B70\)\s*\{.*?\n\}", txt, re.S)
+        if m:
+            block = m.group(0)
+            epilogue = (
+                "\treturn;\n"
+                "loc_83494044:\n"
+                "\tREX_STORE_D_U8(r21.u32, 0, r19.u8);\n"
+                "loc_83494048:\n"
+                "\tctx.r1.s64 = ctx.r1.s64 + 656;\n"
+                "\tf30.u64 = REX_LOAD_D_U64(ctx.r1.u32, -128);\n"
+                "\tf31.u64 = REX_LOAD_D_U64(ctx.r1.u32, -120);\n"
+                "\treturn;\n}"
+            )
+            txt = txt[:m.start()] + block[:-1] + epilogue + txt[m.end():]
+            open(path, "w", encoding="utf-8").write(txt)
+            print(f"Patched sub_83493B70 epilogue in {path}")
+PY
+
+  python3 tools/direct_calls.py --redo
+  python3 tools/direct_calls.py --check
+
+  mkdir -p out/deko3d_shaders/spirv
+  export BANJO_DEKO3D_SPIRV_DIR="$ROOT/out/deko3d_shaders/spirv"
+  cmake --build app/out/pc --target renut -j"$JOBS"
+
+  # 4. Deko3D host tools & Switch shaders
+  echo "[4/5] Preparing Deko3D tools & Switch shaders..."
+  if [ ! -f out/deko3d_tools/spirv-cross-build/spirv-cross ] || [ ! -f out/deko3d_tools/uam-build/uam ]; then
+    if [ ! -d out/deko3d_tools/SPIRV-Cross ]; then
+      git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross.git out/deko3d_tools/SPIRV-Cross
+    fi
+    bash tools/deko3d_build_tools.sh out/deko3d_tools/SPIRV-Cross
+  fi
+
+  DKSH_NAME="deko3d_shaders.bin"
+  if [ "$UAM_FLAGS" != "1471" ]; then
+    DKSH_NAME="deko3d_shaders_f${UAM_FLAGS}.bin"
+  fi
+
+  if [ "$FORCE_SHADERS" = "1" ] || [ ! -f app/out/renut_switch/deko3d_glsl_switch.cpp ] || [ ! -f app/out/renut_switch/shader_cache_switch.cpp ]; then
+    python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs "$JOBS" --no-uam
+    python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs "$JOBS"
+    python3 tools/deko3d_shader_package.py --glsl out/deko3d_shaders/glsl_opt --out app/out/renut_switch
+    python3 tools/renut_switch_shader_cache.py --pc app/out/pc
+  fi
+
+  if [ "$FORCE_SHADERS" = "1" ] || [ ! -f "app/out/renut_switch/$DKSH_NAME" ]; then
+    if [ ! -d out/deko3d_shaders/glsl_opt ]; then
+      python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs "$JOBS" --no-uam
+      python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs "$JOBS"
+    fi
+    UAM_BANJO_FLAGS="$UAM_FLAGS" python3 tools/deko3d_variant_cache.py \
+      --generic --glsl out/deko3d_shaders/glsl_opt \
+      --out "app/out/renut_switch/$DKSH_NAME" --jobs "$JOBS"
+  fi
+
+  if [ "$FORCE_SHADERS" = "1" ] || [ ! -f app/out/renut_switch/host_shaders/target_readback_cs.deko3d.h ]; then
+    mkdir -p app/out/renut_switch/host_shaders
+    cp app/out/pc/renut_gpu/host_shaders/*.spirv.h app/out/renut_switch/host_shaders/
+    LD_LIBRARY_PATH="$ROOT/app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64" \
+    python3 - <<'PY'
+import re, subprocess, sys
+gpu_cmake = open("app/src/renut_engine/gpu/gpu.cmake", encoding="utf-8").read()
+for stem, profile in re.findall(r"renut_host_shader\(\$\{TARGET\}\s+(\S+)\s+(\S+)\)", gpu_cmake):
+    subprocess.check_call([
+        sys.executable, "tools/deko3d_host_shader.py",
+        "--dxc", "app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux",
+        "--spirv-cross", "out/deko3d_tools/spirv-cross-build/spirv-cross",
+        "--uam", "out/deko3d_tools/uam-build/uam",
+        "--profile", profile,
+        "--stem", stem,
+        "--src", f"app/src/renut_engine/gpu/shaders/host/{stem}.hlsl",
+        "--out", f"app/out/renut_switch/host_shaders/{stem}.deko3d.h",
+    ])
+PY
+  fi
+fi
+
+# 5. Stage 2 Switch NRO
+echo "[5/5] Building Switch NRO..."
+set +u
+. /etc/profile.d/devkit-env.sh || true
+set -u
+
+git -c safe.directory='*' checkout -- app/generated/rexglue.cmake 2>/dev/null || true
+[ -f app/generated/sources.cmake ] && touch app/generated/codegen.build.stamp
+chmod +x out/deko3d_tools/spirv-cross-build/spirv-cross \
+         out/deko3d_tools/uam-build/uam \
+         "$DXC_BIN"
+
+export CCACHE_DIR="$ROOT/.ccache-switch"
+cmake -B app/out/switch -S app -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DBANJO_GLSLANG_VALIDATOR="$(command -v glslangValidator)" \
+  -DBANJO_PREBUILT_HOST_SHADERS_DIR="$ROOT/app/out/renut_switch/host_shaders" \
+  -DPython3_EXECUTABLE=/usr/bin/python3 \
+  -DPYTHON_EXECUTABLE=/usr/bin/python3 \
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+  -DREXSDK_DIR="$ROOT/sdk"
+cmake --build app/out/switch -j"$JOBS"
+ccache -s || true
+
+mkdir -p out/switch_sd/switch/fc3-nx out/switch_elf
+NRO="$(find app/out/switch -name 'renut.nro' | head -n 1)"
+[ -n "$NRO" ] || { echo "ERROR: renut.nro was not produced"; exit 1; }
+cp "$NRO" out/switch_sd/switch/fc3-nx/fc3.nro
+if [ ! -f out/switch_sd/switch/fc3-nx/fc3.toml ]; then
+  cp app/fc3_switch.toml out/switch_sd/switch/fc3-nx/fc3.toml
+fi
+DKSH_NAME="deko3d_shaders.bin"
+[ "$UAM_FLAGS" != "1471" ] && DKSH_NAME="deko3d_shaders_f${UAM_FLAGS}.bin"
+if [ -f "app/out/renut_switch/$DKSH_NAME" ]; then
+  cp "app/out/renut_switch/$DKSH_NAME" "out/switch_sd/switch/fc3-nx/$DKSH_NAME"
+fi
+ELF="$(find app/out/switch -maxdepth 2 -type f \( -name 'renut' -o -name 'renut.elf' \) | head -n 1)"
+[ -n "$ELF" ] && cp "$ELF" out/switch_elf/fc3.elf
+
+echo "=== DONE ==="
+ls -lh out/switch_sd/switch/fc3-nx/fc3.nro out/switch_sd/switch/fc3-nx/"$DKSH_NAME" 2>/dev/null || true

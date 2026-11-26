@@ -17,6 +17,7 @@ banjo_show_fps = false
 banjo_stall_watch_seconds = 0
 switch_profile_stacks = false
 banjo_cpu_profiler = false
+banjo_code_blocks = false  # saves 141 MB on Switch heap (.text + .rodata 2 MB copy)
 banjo_cpu_enhancements = true
 banjo_noncpu_enhancements = true
 banjo_wait_blocking_ring = true

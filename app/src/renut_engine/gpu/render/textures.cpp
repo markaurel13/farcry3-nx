@@ -32,6 +32,10 @@
 #include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/backend/video.h"
 
+#if defined(PLUME_DEKO3D)
+#include <plume_deko3d.h>
+#endif
+
 namespace renut::gpu {
 
 namespace {
@@ -743,6 +747,10 @@ uint32_t ExtraLevels(RenderScale scale) {
 // HostTexture::scale (content the GPU writes only). host_levels: a color
 // resolve destination, which gets HostTexture::extra_levels when it is a
 // scaled 2D one.
+#if defined(__SWITCH__) && defined(PLUME_DEKO3D)
+void EvictColdOnPressureLocked(bool force);
+#endif
+
 bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
             plume::RenderFormat rt_format, bool swap_red_blue = false, RenderScale scale = {},
             bool host_levels = false) {
@@ -852,8 +860,19 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   if (pool && render_target)
     t.texture = Video::TakePooledLocked(desc);
   const bool pooled = t.texture != nullptr;
-  if (!pooled)
+  if (!pooled) {
+#if defined(__SWITCH__) && defined(PLUME_DEKO3D)
+    EvictColdOnPressureLocked(false);
+#endif
     t.texture = device->createTexture(desc);
+#if defined(__SWITCH__) && defined(PLUME_DEKO3D)
+    if (!TextureCreated(t.texture.get())) {
+      t.texture.reset();
+      EvictColdOnPressureLocked(true);
+      t.texture = device->createTexture(desc);
+    }
+#endif
+  }
   if (!TextureCreated(t.texture.get())) {
     t.texture.reset();
     ReportDeviceLost(device);
@@ -1523,6 +1542,45 @@ void DropParkedTexturesLocked() {
   while (!g_parked.empty())
     UnparkAtLocked(g_parked.size() - 1, true);
 }
+
+#if defined(__SWITCH__) && defined(PLUME_DEKO3D)
+void EvictColdOnPressureLocked(bool force) {
+  if (!IsDeko3D())
+    return;
+  static uint64_t last_frame = 0;
+  if (!force) {
+    if (last_frame == g_frame)
+      return;
+    last_frame = g_frame;
+    const uint64_t room = plume::Deko3DHeapRoomBytes();
+    const uint64_t img_bytes = plume::GetDeko3DStats().imageBytes;
+    const uint64_t reserve = banjo::renut_gpu::TextureReserveBytes();
+    if (img_bytes <= (uint64_t(448) << 20) && !(reserve && room < reserve))
+      return;
+  }
+  DropParkedTexturesLocked();
+  const size_t pooled = Video::DropTexturePoolLocked();
+  const bool keep_gpu_written = banjo::renut_gpu::KeepGpuWritten();
+  std::vector<u32> cold;
+  for (const auto &[va, t] : g_textures) {
+    if (!t || !t->texture)
+      continue;
+    if (t->gpu_written && keep_gpu_written)
+      continue;
+    if (t->used_frame <= g_frame && g_frame - t->used_frame >= 3)
+      cold.push_back(va);
+  }
+  for (u32 va : cold)
+    ReleaseHostTextureLocked(va);
+  const uint64_t chunks_freed = plume::Deko3DReleaseEmptyImageChunks();
+  const uint64_t region_given = plume::Deko3DRegionGiveBack();
+  static uint32_t logged = 0;
+  if ((!cold.empty() || pooled || chunks_freed || region_given) && logged++ < 16) {
+    RGPU_INFO("[renut] pressure evict ({}): {} cold textures, {} pooled RTs, {} MB chunks, {} MB region given back",
+              force ? "oom" : "sync", cold.size(), pooled, chunks_freed >> 20, region_given >> 20);
+  }
+}
+#endif
 void EvictIdleTexturesLocked() {
   const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
   GpuMemoryUsage memory;
@@ -1982,7 +2040,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     binding.lod_scale = resolved->extra_levels ? resolved->scale : RenderScale{};
     return binding;
   }
-  auto &slot = TextureSlot(as_stacked ? texture_va | 1 : texture_va);  // kameo-nx (2026-11-03)
+  const u32 slot_key = as_stacked ? texture_va | 1 : texture_va;
+  auto &slot = TextureSlot(slot_key);  // kameo-nx (2026-11-03)
   // A resolve destination sampled through a fetch constant that differs from
   // its header only in fields that leave the data alone (the mip range, say)
   // keeps what the resolve wrote.
@@ -2002,7 +2061,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
     }
     // port 168 (banjo_renut_texture_park): kept a while for its content's return
     if (Parkable(*slot)) {
-      ParkLocked(as_stacked ? texture_va | 1 : texture_va, slot);
+      ParkLocked(slot_key, slot);
     } else {
       Retire(*slot);
       slot.reset();
@@ -2053,6 +2112,18 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                     g_frame, texture_va, u32(fetch.Format()), r.guest_va, r.width, r.height, u32(r.guest_format),
                     r.desc[1], r.desc[2], r.desc[5], desc[1], desc[2], desc[5]);
       }
+    }
+    if (const u32 base_page = fetch.BasePage(); base_page != 0) {
+      std::vector<u32> stale;
+      for (const auto &[va, t] : g_textures) {
+        if (va == slot_key || !t || !t->texture || t->gpu_written ||
+            (t->desc[1] >> 12) != base_page || t->used_frame > g_frame || g_frame - t->used_frame < 3)
+          continue;
+        if (SameData(t->desc, desc) || HostTextureBytes(*t) >= (256u << 10))
+          stale.push_back(va);
+      }
+      for (u32 va : stale)
+        ReleaseHostTextureLocked(va);
     }
     slot = std::make_unique<HostTexture>();
     slot->guest_va = texture_va;

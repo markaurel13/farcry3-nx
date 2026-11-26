@@ -243,6 +243,11 @@ jobs:
             python3 tools/deko3d_shader_package.py --glsl out/deko3d_shaders/glsl_opt --out app/out/renut_switch
             python3 tools/renut_switch_shader_cache.py --pc app/out/pc
           fi
+          if [ ! -f app/out/renut_switch/deko3d_shaders_f77247.bin ]; then
+            UAM_BANJO_FLAGS=77247 python3 tools/deko3d_variant_cache.py \
+              --generic --glsl out/deko3d_shaders/glsl_opt \
+              --out app/out/renut_switch/deko3d_shaders_f77247.bin --jobs $(nproc)
+          fi
           if [ ! -f app/out/renut_switch/host_shaders/target_readback_cs.deko3d.h ]; then
             mkdir -p app/out/renut_switch/host_shaders
             cp app/out/pc/renut_gpu/host_shaders/*.spirv.h app/out/renut_switch/host_shaders/
@@ -387,6 +392,9 @@ jobs:
           [ -n "$NRO" ] || { echo "::error::renut.nro was not produced"; exit 1; }
           cp "$NRO" out/switch_sd/switch/fc3-nx/fc3.nro
           cp app/fc3_switch.toml out/switch_sd/switch/fc3-nx/fc3.toml
+          if [ -f app/out/renut_switch/deko3d_shaders_f77247.bin ]; then
+            cp app/out/renut_switch/deko3d_shaders_f77247.bin out/switch_sd/switch/fc3-nx/deko3d_shaders_f77247.bin
+          fi
           mkdir -p out/switch_elf
           ELF="$(find app/out/switch -maxdepth 2 -type f \( -name 'renut' -o -name 'renut.elf' \) | head -n 1)"
           if [ -n "$ELF" ]; then cp "$ELF" out/switch_elf/fc3.elf; fi

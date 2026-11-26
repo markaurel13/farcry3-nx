@@ -4109,7 +4109,7 @@ TextureSlot g_texture_slots[kTextureObjectSlots];
 // banjo-nx (2026-10-27, geometry objects): 3 MB of objects; the recording threads' tables (streams, index buffers).
 // banjo-nx (2026-10-28): 32,768 (16,384): objects are never given back, and the d4 city made 15,456 in twelve minutes
 // (a buffer past the last has no object: the slower lookups). Still a limit for very long sessions.
-constexpr u32 kGeometryObjects = 32768, kStreamObjectSlots = 65536, kIndexObjectSlots = 32768;
+constexpr u32 kGeometryObjects = 131072, kStreamObjectSlots = 262144, kIndexObjectSlots = 131072;
 GeometryObject g_geometry_objects[kGeometryObjects];
 std::atomic<u32> g_geometry_objects_made{0};
 template <u32 kWords>
@@ -10574,7 +10574,7 @@ static_assert(offsetof(FastPipeline, hot) == 64, "FastPipeline: line 0 the check
 // from one frame to the next, and they are more than 512.
 // banjo-nx (2026-10-28, per-draw night): 4,096 (1,024 kept evicting a city frame's ~3,200 pipelines: 7.5 % of the fast
 // draws made their key again in d4; 1.3 MB, kept at that for the heap's sake).
-constexpr u32 kFastPipelines = 4096;
+constexpr u32 kFastPipelines = 16384;
 FastPipeline g_fast_pipelines[kFastPipelines];
 inline u32 FastPipelineIndex(uint64_t rs_epoch, const ShaderCacheEntry *vs, const ShaderCacheEntry *ps,
                              uint64_t layout_hash, u32 misc) {

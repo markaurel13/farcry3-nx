@@ -740,13 +740,17 @@ u32 D3D_InsertResourceFence_hook(u32 device_va, u32 resource_va, u32 /*flags*/) 
 // XDK 2012 D3DCommandBuffer::Patch/Postamble (sub_8366CB78):
 // Writes PM4 packets into *(command_buffer + 0x84) and sets bit 0x40 on *(command_buffer + 0x68).
 // Since Begin/EndCommandBuffer record on the host and leave +0x84 null, avoid writing guest PM4.
-void D3DCommandBuffer_Patch_hook(u32 command_buffer_va, u32 /*headers*/, u32 /*footers*/,
+void D3DCommandBuffer_Patch_hook(u32 command_buffer_va, u32 headers, u32 /*footers*/,
                                  u32 count, u32 /*flags*/) {
   auto *cb = GuestPtr<be_u32>(command_buffer_va);
   if (!cb)
     return;
   cb[0x7C / 4] = count;
   cb[0x68 / 4] = u32(cb[0x68 / 4]) | 0x40u;
+  if (headers && count) {
+    if (const auto *sources = GuestPtr<const be_u32>(headers))
+      PatchCommandBuffer(command_buffer_va, sources, count);
+  }
 }
 
 // ---------------------------------------------------------------------------

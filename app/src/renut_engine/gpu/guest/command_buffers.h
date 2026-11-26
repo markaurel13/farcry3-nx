@@ -39,6 +39,10 @@ void ApplyBindingLocked(u32 id);
 // After the original BeginCommandBuffer: drops what the buffer held before.
 void BeginRecording(u32 device_va, u32 command_buffer_va);
 
+// XDK 2012 D3DCommandBuffer::Patch/Concatenate: binds 'dest_va' to replay
+// the 'count' source command buffers in 'sources'.
+void PatchCommandBuffer(u32 dest_va, const be_u32 *sources, u32 count);
+
 // Records a draw on a recording device. 'up_vertex_bytes' / 'up_index_bytes'
 // are the sizes of call.up_vertices / call.up_indices, copied now, as the GPU
 // copies them into the buffer.

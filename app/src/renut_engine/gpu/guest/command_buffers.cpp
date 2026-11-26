@@ -3471,6 +3471,39 @@ void BeginRecording(u32 device_va, u32 command_buffer_va) {
   }
 }
 
+void PatchCommandBuffer(u32 dest_va, const be_u32 *sources, u32 count) {
+  if (!dest_va || !sources || !count)
+    return;
+  std::lock_guard lock(g_record_mutex);
+  auto &slot = g_buffers[dest_va];
+  BumpRecordGeneration(dest_va);
+  if (!slot || slot.use_count() > 1) {
+    slot = NewBuffer();
+  } else {
+    ResetForRecording(slot->ops, kMaxKeptArena / 2);
+    ResetForRecording(slot->arena, kMaxKeptArena);
+    slot->ClearSortPlan();
+    slot->id = g_recording_ids.fetch_add(1, std::memory_order_relaxed) + 1;
+  }
+  std::memset(slot->set_words, 0, sizeof(slot->set_words));
+  slot->inherit_runs.clear();
+  slot->inherit_built = false;
+  slot->inherit_chunk_ready = false;
+  for (u32 i = 0; i < count; ++i) {
+    const u32 src_va = u32(sources[i]);
+    if (!src_va || src_va == dest_va)
+      continue;
+    Op op;
+    op.kind = OpKind::Run;
+    op.plain_dirty = 0;
+    op.fields = 0;
+    op.vs_dirty = 0;
+    op.ps_dirty = 0;
+    op.command_buffer = src_va;
+    slot->ops.push_back(op);
+  }
+}
+
 // banjo-nx (2026-10-27, banjo_renut_shadow_sort): whether a recorded draw writes depth only, so that the draws of a run
 // of them leave the same depth target in any order, from the device as the op records it: a depth target; stencil
 // off; no colour target whose channels are written; depth written with a less / less-equal (each sample keeps the

@@ -244,6 +244,10 @@ jobs:
             python3 tools/renut_switch_shader_cache.py --pc app/out/pc
           fi
           if [ ! -f app/out/renut_switch/deko3d_shaders_f77247.bin ]; then
+            if [ ! -d out/deko3d_shaders/glsl_opt ]; then
+              python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs $(nproc) --no-uam
+              python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs $(nproc)
+            fi
             UAM_BANJO_FLAGS=77247 python3 tools/deko3d_variant_cache.py \
               --generic --glsl out/deko3d_shaders/glsl_opt \
               --out app/out/renut_switch/deko3d_shaders_f77247.bin --jobs $(nproc)

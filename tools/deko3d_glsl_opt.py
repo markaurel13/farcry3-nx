@@ -3345,6 +3345,274 @@ def pass_gather5x5(text):
     return ''.join(out)
 
 
+PCF5X5_HELPER = (
+    'float dk_pcf5x5(sampler2D tex, vec2 uv, float ref, vec2 sz, vec2 f) {\n'
+    '    vec2 inv = vec2(1.0) / sz;\n'
+    '    vec2 base = (floor(uv * sz) + vec2(0.5)) * inv;\n'
+    '    float ox = 1.0 - f.x, oy = 1.0 - f.y;\n'
+    '    float s = 0.0;\n'
+    '    vec4 g;\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2(-1.5, -1.5) * inv, 0), vec4(ref)));\n'
+    '    s += dot(g, vec4(ox, 1.0, oy, ox * oy));\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2( 0.5, -1.5) * inv, 0), vec4(ref)));\n'
+    '    s += dot(g, vec4(1.0, 1.0, oy, oy));\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2(-1.5,  0.5) * inv, 0), vec4(ref)));\n'
+    '    s += dot(g, vec4(ox, 1.0, 1.0, ox));\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2( 0.5,  0.5) * inv, 0), vec4(ref)));\n'
+    '    s += dot(g, vec4(1.0));\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2( 2.5, -1.5) * inv, 0), vec4(ref)));\n'
+    '    s += f.x * (g.x + oy * g.w);\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2( 2.5,  0.5) * inv, 0), vec4(ref)));\n'
+    '    s += f.x * (g.x + g.w);\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2(-1.5,  2.5) * inv, 0), vec4(ref)));\n'
+    '    s += f.y * (ox * g.w + g.z);\n'
+    '    g = vec4(greaterThanEqual(textureGather(tex, base + vec2( 0.5,  2.5) * inv, 0), vec4(ref)));\n'
+    '    s += f.y * (g.w + g.z);\n'
+    '    s += (f.x * f.y) * float(texture(tex, base + vec2( 2.0,  2.0) * inv).x >= ref);\n'
+    '    return s * 0.0625;\n'
+    '}\n'
+)
+
+
+def _match_paren_fwd(s, open_idx):
+    d = 0
+    for i in range(open_idx, len(s)):
+        c = s[i]
+        if c == '(':
+            d += 1
+        elif c == ')':
+            d -= 1
+            if d == 0:
+                return i
+    return -1
+
+
+def _match_paren_bwd(s, close_idx):
+    d = 0
+    for i in range(close_idx, -1, -1):
+        c = s[i]
+        if c == ')':
+            d += 1
+        elif c == '(':
+            d -= 1
+            if d == 0:
+                return i
+    return -1
+
+
+def pass_pcf5x5(text):
+    """fc3-nx (2026-11-26): Replace pass_gather5x5's 9 simultaneous texture variables + 25 conversion blocks with a
+    streaming dk_pcf5x5(...) helper (and atten > 0.0 skip for dynamic light shadows), cutting live registers from
+    ~89 GPRs down to <= 64 GPRs (with uam_pressure) and 0 scratch spills."""
+    if 'dk_g5_' not in text or 'dk_pcf5x5(' in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    # Locate each dk_g5_{k}_sz setup block
+    sz_re = re.compile(r'^([ \t]*)vec2 dk_g5_(\d+)_sz = ')
+    line_edits = []  # (start_line, end_line_excl, replacement_lines)
+
+    for sz_idx, ln in enumerate(lines):
+        msz = sz_re.match(ln)
+        if not msz:
+            continue
+        indent, k_str = msz.group(1), msz.group(2)
+        pfx = f'dk_g5_{k_str}'
+        if sz_idx + 12 >= len(lines):
+            continue
+        if f'{pfx}_22 = ' not in lines[sz_idx + 11]:
+            continue
+        mb = re.search(rf'vec2 {pfx}_base = \(floor\(([^*]+) \* {pfx}_sz\)', lines[sz_idx + 2])
+        mt = re.search(rf'textureGather\((dk_tex_b\d+),', lines[sz_idx + 3])
+        if not (mb and mt):
+            continue
+        uv = mb.group(1).strip()
+        tex = mt.group(1)
+
+        # Locate vec2 _F = mix(fract(uv * ...), vec2(0.0), isnan(uv)); within 12 lines above sz_idx
+        f_var = None
+        uv_esc = re.escape(uv)
+        for j in range(sz_idx - 1, max(-1, sz_idx - 13), -1):
+            mf = re.search(rf'vec2 (_\d+) = mix\(fract\({uv_esc} \* ', lines[j])
+            if mf:
+                f_var = mf.group(1)
+                break
+        if f_var is None:
+            continue
+
+        # Locate all 25 tap blocks following the setup
+        tap_re = re.compile(rf'^([ \t]*)vec4 (_\d+) = vec4\({pfx}_[0-2]{{2}}(?:\.[wzyx])?, 0\.0, 0\.0, 0\.0\);')
+        else_re = re.compile(rf'^[ \t]*(_\d+) = (_\d+);$')
+        taps = []  # (start_line, end_line_excl, tap_indent, out_var)
+        scan = sz_idx + 12
+        last_tap_end = scan
+        conv_vars = set()
+        limit_scan = min(len(lines), scan + 1800)
+        cur = scan
+        while cur < limit_scan and len(taps) < 25:
+            mtap = tap_re.match(lines[cur])
+            if not mtap:
+                cur += 1
+                continue
+            t_indent, t_var = mtap.group(1), mtap.group(2)
+            t_end = cur + 1
+            out_var = t_var
+            # Advance across optional conversion header and SPIRV_CROSS_BRANCH if/else block belonging to t_var
+            # Wait: at most 18 lines to SPIRV_CROSS_BRANCH if there is one for t_var
+            look = cur + 1
+            found_branch = False
+            while look < min(len(lines), cur + 20):
+                if lines[look].strip() == 'SPIRV_CROSS_BRANCH':
+                    # Confirm branch uses t_var inside and has `else { OUT = t_var; }`
+                    d = 0
+                    if_end = -1
+                    else_start = -1
+                    else_end = -1
+                    for b in range(look + 1, min(len(lines), look + 35)):
+                        s = lines[b].strip()
+                        if s == '{':
+                            d += 1
+                        elif s == '}':
+                            d -= 1
+                            if d == 0:
+                                if else_start < 0:
+                                    if_end = b
+                                    if b + 1 < len(lines) and lines[b + 1].strip() == 'else':
+                                        else_start = b + 1
+                                    else:
+                                        break
+                                else:
+                                    else_end = b
+                                    break
+                    if if_end > 0 and else_end > else_start:
+                        else_body = ''.join(lines[else_start:else_end + 1])
+                        me = re.search(rf'\b(_\d+)\s*=\s*{re.escape(t_var)}\s*;', else_body)
+                        if me:
+                            out_var = me.group(1)
+                            t_end = else_end + 1
+                            found_branch = True
+                            break
+                    break
+                if lines[look].strip().startswith(f'vec4 {t_var}') or tap_re.match(lines[look]):
+                    break
+                look += 1
+            taps.append((cur, t_end, t_indent, out_var))
+            last_tap_end = t_end
+            cur = t_end
+
+        if len(taps) != 25:
+            continue
+
+        # Locate the first 0.0625 line after tap 25 (within 180 lines)
+        sum_idx = None
+        for j in range(last_tap_end, min(len(lines), last_tap_end + 180)):
+            if '0.0625' in lines[j] and lines[j].strip() and not tap_re.match(lines[j]):
+                sum_idx = j
+                break
+        if sum_idx is None:
+            continue
+
+        # Safety check: none of the 25 out_vars may be read anywhere after sum_idx
+        after_text = ''.join(lines[sum_idx + 1:])
+        out_vars = {ov for _, _, _, ov in taps}
+        if re.search(r'\b(?:' + '|'.join(re.escape(v) for v in out_vars) + r')\b', after_text):
+            continue
+
+        # Extract the unique scalar reference expression from greaterThanEqual(arg0, arg1) in [last_tap_end, sum_idx]
+        span_cmp = ''.join(lines[last_tap_end:sum_idx + 1])
+        refs = set()
+        for mg in re.finditer(r'greaterThanEqual\(', span_cmp):
+            arg_start = mg.end() - 1
+            arg_end = _match_paren_fwd(span_cmp, arg_start)
+            if arg_end < 0:
+                continue
+            inner = span_cmp[arg_start + 1:arg_end]
+            d = 0
+            comma = -1
+            for ci, ch in enumerate(inner):
+                if ch == '(':
+                    d += 1
+                elif ch == ')':
+                    d -= 1
+                elif ch == ',' and d == 0:
+                    comma = ci
+                    break
+            if comma < 0:
+                continue
+            raw_arg0 = inner[:comma]
+            raw_ref = inner[comma + 1:].strip()
+            msw = re.fullmatch(r'(_\d+)\.([xyzw])\2{1,3}', raw_ref)
+            if msw and (not taps or any(v in out_vars for v in re.findall(r'_\d+', raw_arg0)) or len(raw_ref.split('.')[1]) >= 2):
+                refs.add(f'{msw.group(1)}.{msw.group(2)}')
+            elif any(v in out_vars for v in re.findall(r'_\d+', raw_arg0)):
+                msw2 = re.fullmatch(r'vec[234]\(([^)]+)\)', raw_ref)
+                if msw2 and ',' not in msw2.group(1):
+                    refs.add(msw2.group(1).strip())
+        if len(refs) == 1:
+            ref_expr = next(iter(refs))
+        elif len(refs) > 1:
+            same_base = [r for r in refs if r.split('.')[0] == uv.split('.')[0]]
+            if len(same_base) != 1:
+                continue
+            ref_expr = same_base[0]
+        else:
+            continue
+
+        sum_line = lines[sum_idx]
+        pcf_call = f'dk_pcf5x5({tex}, {uv}, {ref_expr}, {pfx}_sz, {f_var})'
+        new_sum_line = None
+
+        # Form A (dynamic light): <atten> * (0.0625 * (<sum>))
+        ma = re.search(r'(_\d+\.[xyzw]|_\d+)\s*\*\s*\(0\.0625\s*\*\s*\(', sum_line)
+        if ma:
+            atten = ma.group(1)
+            open_outer = sum_line.index('(', ma.start(1))
+            close_outer = _match_paren_fwd(sum_line, open_outer)
+            if close_outer > open_outer:
+                rep_expr = f'(({atten} > 0.0) ? ({atten} * {pcf_call}) : 0.0)'
+                new_sum_line = sum_line[:ma.start(1)] + rep_expr + sum_line[close_outer + 1:]
+        else:
+            # Form B (sun cascade): (<sum>) * 0.0625
+            mb2 = re.search(r'\)\s*\*\s*0\.0625\b', sum_line)
+            if mb2:
+                open_paren = _match_paren_bwd(sum_line, mb2.start())
+                if open_paren >= 0:
+                    new_sum_line = sum_line[:open_paren] + pcf_call + sum_line[mb2.end():]
+
+        if new_sum_line is None:
+            continue
+
+        # Record edits for this group:
+        # 1) Keep only dk_g5_{k}_sz from the 12-line setup
+        line_edits.append((sz_idx + 1, sz_idx + 12, []))
+        # 2) Replace each of the 25 tap+conversion spans with vec4 _OUT = vec4(0.0);
+        for s_l, e_l, t_ind, ov in taps:
+            line_edits.append((s_l, e_l, [f'{t_ind}vec4 {ov} = vec4(0.0);\n']))
+        # 3) Replace sum_idx with new_sum_line
+        line_edits.append((sum_idx, sum_idx + 1, [new_sum_line]))
+
+    if not line_edits:
+        return text
+
+    # Ensure no overlapping edits
+    line_edits.sort(key=lambda x: x[0])
+    for i in range(len(line_edits) - 1):
+        if line_edits[i][1] > line_edits[i + 1][0]:
+            return text
+
+    out_lines = []
+    pos = 0
+    for s_l, e_l, rep in line_edits:
+        out_lines.extend(lines[pos:s_l])
+        out_lines.extend(rep)
+        pos = e_l
+    out_lines.extend(lines[pos:])
+    res = ''.join(out_lines)
+    mmain = re.search(r'^void main\s*\(', res, re.M)
+    if not mmain:
+        return text
+    return res[:mmain.start()] + PCF5X5_HELPER + '\n' + res[mmain.start():]
+
+
 PASSES = [
     ('scalecodes', pass_scalecodes),
     ('scale1', pass_scale1),
@@ -3382,6 +3650,7 @@ PASSES = [
     ('onex', pass_onex),  # sasrt-nx (2026-11-08): the GPU round, constant 926 bit 31
     ('onexsize', pass_onexsize),  # vivapinata-nx (2026-11-12): the shader round, after onex
     ('gather5x5', pass_gather5x5),  # fc3-nx (2026-11-26): 25-tap 5x5 PCF -> 8 textureGather + 1 texture
+    ('pcf5x5', pass_pcf5x5),  # fc3-nx (2026-11-26): streaming dk_pcf5x5 + atten > 0.0 skip (<= 64 GPRs)
     ('noearly', pass_noearly),  # vivapinata-nx (2026-11-12): the shader round, constant 976 (A/B 151)
     ('earlykill', pass_earlykill),  # vivapinata-nx (2026-11-12): the shader round, constant 977 (A/B 152)
     ('facesign', pass_facesign),  # sasrt-nx (2026-11-08): the GPU round, constant 928

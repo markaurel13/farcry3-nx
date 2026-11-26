@@ -542,6 +542,9 @@ struct HostCommandBuffer {
   std::vector<SortEntry> sort_entries;
   std::vector<SortPair> sort_pairs;
   std::atomic<u32> sort_state{0};
+  // fc3-nx: prevent NewOp from mutating a buffer already captured by CaptureBuffers/Replay.
+  std::atomic<bool> captured{false};
+  std::atomic<u32> active_writers{0};
   // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers): the ops recorded with a stack surface
   // bound as a target, by op index (ascending), with that surface's header as it was then: a recording replays long
   // after its function returned.
@@ -778,6 +781,8 @@ std::shared_ptr<HostCommandBuffer> NewBuffer() {
     buffer = std::make_unique<HostCommandBuffer>();
   }
   buffer->id = recording_id;
+  buffer->captured.store(false, std::memory_order_release);
+  buffer->active_writers.store(0, std::memory_order_release);
   return std::shared_ptr<HostCommandBuffer>(buffer.release(), [](HostCommandBuffer *retired) {
     g_live_buffers.fetch_sub(1, std::memory_order_relaxed);
     const size_t bytes = CapacityBytes(*retired);
@@ -2154,6 +2159,13 @@ inline void ApplyResources(DrawResources &table, const u8 *record, bool draw, bo
   if (head.flags & 2) {
     std::memcpy(&object_mask, from, 4);
     from += 8;
+    if (object_mask > 0xFFFFu) {
+      static uint32_t logged = 0;
+      if (logged++ < 16)
+        RGPU_WARN("[FC3DIAG] ApplyResources corrupt object_mask={:08X} slots={:08X} flags={:X} vb_mask={:X}",
+                  object_mask, head.slots, head.flags, head.vb_mask);
+      return;
+    }
     for (u32 bits = object_mask; bits; bits &= bits - 1) {
       GeometryObject *&o = table.streams[std::countr_zero(bits)];
       std::memcpy(&o, from, sizeof(GeometryObject *));
@@ -2278,7 +2290,29 @@ const StackHeaderSet *StackHeadersOf(const HostCommandBuffer &buffer, size_t op_
   return it != list.end() && it->first == op_index ? &it->second : nullptr;
 }
 
-Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
+struct WriteGuard {
+  HostCommandBuffer *buf = nullptr;
+  WriteGuard() = default;
+  explicit WriteGuard(HostCommandBuffer *b) : buf(b) {}
+  ~WriteGuard() {
+    if (buf)
+      buf->active_writers.fetch_sub(1, std::memory_order_release);
+  }
+  WriteGuard(const WriteGuard &) = delete;
+  WriteGuard &operator=(const WriteGuard &) = delete;
+  WriteGuard(WriteGuard &&o) noexcept : buf(o.buf) { o.buf = nullptr; }
+  WriteGuard &operator=(WriteGuard &&o) noexcept {
+    if (this != &o) {
+      if (buf)
+        buf->active_writers.fetch_sub(1, std::memory_order_release);
+      buf = o.buf;
+      o.buf = nullptr;
+    }
+    return *this;
+  }
+};
+
+Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer, WriteGuard &guard) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kNewOp);  // blur-nx (2026-11-17)
   const u32 command_buffer = RecordingBuffer(device_va);
   auto *device = GuestPtr<d3d::Device>(device_va);
@@ -2323,6 +2357,32 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
       cache.set = found_set;
     }
   }
+  found->active_writers.fetch_add(1, std::memory_order_acq_rel);
+  if (found->captured.load(std::memory_order_acquire)) {
+    found->active_writers.fetch_sub(1, std::memory_order_release);
+    std::lock_guard lock(g_record_mutex);
+    FlushDevicePending(device_va);
+    auto &slot = g_buffers[command_buffer];
+    if (!slot || slot->captured.load(std::memory_order_acquire)) {
+      static uint32_t logged = 0;
+      if (logged++ < 16)
+        RGPU_WARN("[FC3DIAG] NewOp detached captured buffer {:08X} device {:08X}", command_buffer, device_va);
+      slot = NewBuffer();
+      BumpRecordGeneration(command_buffer);
+    }
+    found = slot.get();
+    found_set = &g_recording_devices[device_va];
+    if (memo) {
+      cache.device_va = device_va;
+      cache.command_buffer = command_buffer;
+      cache.generation = g_record_generation.load(std::memory_order_relaxed);
+      cache.cb_generation = CbGeneration(command_buffer).load(std::memory_order_relaxed);
+      cache.buffer = found;
+      cache.set = found_set;
+    }
+    found->active_writers.fetch_add(1, std::memory_order_acq_rel);
+  }
+  guard = WriteGuard(found);
   HostCommandBuffer &buffer = *found;
   DeviceRecording &set = *found_set;
   const uint64_t vs_dirty = u64(device->m_Pending[0]);
@@ -3426,6 +3486,15 @@ void CaptureBuffers(u32 command_buffer_va, u32 depth, BufferSet &buffers) {
   auto it = g_buffers.find(command_buffer_va);
   if (it == g_buffers.end() || !it->second)
     return;
+  it->second->captured.store(true, std::memory_order_seq_cst);
+  if (it->second->active_writers.load(std::memory_order_acquire) != 0) {
+    static uint32_t logged = 0;
+    if (logged++ < 16)
+      RGPU_WARN("[FC3DIAG] CaptureBuffers waiting for active writer on {:08X}", command_buffer_va);
+    while (it->second->active_writers.load(std::memory_order_acquire) != 0) {
+      std::this_thread::yield();
+    }
+  }
   buffers.emplace(command_buffer_va, it->second);
   for (const Op &op : it->second->ops) {
     if (op.kind == OpKind::Run)
@@ -3454,6 +3523,8 @@ void BeginRecording(u32 device_va, u32 command_buffer_va) {
     ResetForRecording(slot->arena, kMaxKeptArena);
     slot->ClearSortPlan();  // banjo-nx (2026-10-27)
     slot->id = g_recording_ids.fetch_add(1, std::memory_order_relaxed) + 1;  // banjo-nx (2026-10-26): a new recording
+    slot->captured.store(false, std::memory_order_release);
+    slot->active_writers.store(0, std::memory_order_release);
   }
   // BeginCommandBuffer marks the state the buffer does not inherit dirty.
   // (The shadow stays: a buffer's first op keeps every chunk anyway.)
@@ -3484,6 +3555,8 @@ void PatchCommandBuffer(u32 dest_va, const be_u32 *sources, u32 count) {
     ResetForRecording(slot->arena, kMaxKeptArena);
     slot->ClearSortPlan();
     slot->id = g_recording_ids.fetch_add(1, std::memory_order_relaxed) + 1;
+    slot->captured.store(false, std::memory_order_release);
+    slot->active_writers.store(0, std::memory_order_release);
   }
   std::memset(slot->set_words, 0, sizeof(slot->set_words));
   slot->inherit_runs.clear();
@@ -3662,7 +3735,8 @@ u8 SortFacts(const u8 *bytes, const DrawCall &call, Op &op) {
 
 void RecordDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_index_bytes) {
   HostCommandBuffer *buffer = nullptr;
-  Op *op = NewOp(device_va, OpKind::Draw, &buffer);
+  WriteGuard guard;
+  Op *op = NewOp(device_va, OpKind::Draw, &buffer, guard);
   if (!op)
     return;
   // banjo-nx (2026-10-27, banjo_renut_shadow_sort): only with the sort on (PlanSortedRuns is its only reader; about
@@ -3680,7 +3754,8 @@ void RecordDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up
 
 void RecordDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u32 bytes) {
   HostCommandBuffer *buffer = nullptr;
-  Op *op = NewOp(device_va, OpKind::Draw, &buffer);
+  WriteGuard guard;
+  Op *op = NewOp(device_va, OpKind::Draw, &buffer, guard);
   if (!op)
     return;
   SetOpCall(op->call, call, GuestPtr<const u8>(device_va));
@@ -3696,7 +3771,8 @@ void RecordDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, 
 void RecordClear(u32 device_va, u32 flags, const ClearRect *rect, const float color[4],
                  float depth, u32 stencil) {
   HostCommandBuffer *buffer = nullptr;
-  Op *op = NewOp(device_va, OpKind::Clear, &buffer);
+  WriteGuard guard;
+  Op *op = NewOp(device_va, OpKind::Clear, &buffer, guard);
   if (!op)
     return;
   op->flags = flags;
@@ -3712,7 +3788,8 @@ void RecordResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 d
                    i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
                    const float clear_color[4], float clear_depth, u32 clear_stencil) {
   HostCommandBuffer *buffer = nullptr;
-  Op *op = NewOp(device_va, OpKind::Resolve, &buffer);
+  WriteGuard guard;
+  Op *op = NewOp(device_va, OpKind::Resolve, &buffer, guard);
   if (!op)
     return;
   op->flags = flags;
@@ -3796,7 +3873,8 @@ std::string ReplayRepeatCensusReport() {
 
 void RecordRun(u32 device_va, u32 command_buffer_va) {
   HostCommandBuffer *buffer = nullptr;
-  if (Op *op = NewOp(device_va, OpKind::Run, &buffer))
+  WriteGuard guard;
+  if (Op *op = NewOp(device_va, OpKind::Run, &buffer, guard))
     op->command_buffer = command_buffer_va;
 }
 

@@ -6722,7 +6722,14 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
         ++g_ib_verify_differ;
     }
   } else if (call.indexed) {
-    ib = GuestPtr<const d3d::IndexBuffer>(device.U32(d3d::kDeviceOffsetIndexBuffer));
+    const u32 ib_va = device.U32(d3d::kDeviceOffsetIndexBuffer);
+    if (ib_va && !REX_KERNEL_MEMORY()->LookupHeap(ib_va)) {
+      static uint32_t logged = 0;
+      if (logged++ < 16)
+        RGPU_WARN("[FC3DIAG] WholeGeometryTry unmapped ib_va={:08X}", ib_va);
+    } else {
+      ib = GuestPtr<const d3d::IndexBuffer>(ib_va);
+    }
     if (ib) {
       __builtin_prefetch(ib);
       __builtin_prefetch(reinterpret_cast<const char *>(ib) + sizeof(d3d::IndexBuffer) - 1);

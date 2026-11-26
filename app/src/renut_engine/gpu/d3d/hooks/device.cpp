@@ -1488,6 +1488,7 @@ BANJO_RENUT_HOOK(sub_83659608, D3DDevice_Swap_hook);  // D3DDevice_Swap  // kata
 BANJO_RENUT_HOOK(sub_8366BB40, D3DDevice_BeginCommandBuffer_XDK2012_hook);  // D3DDevice_BeginCommandBuffer  // fc3-nx: XDK 2012 (7 args)
 BANJO_RENUT_HOOK(sub_8366CD68, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // fc3-nx: XDK 2012
 BANJO_RENUT_HOOK(sub_8366D188, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // fc3-nx: XDK 2012
+BANJO_RENUT_HOOK(sub_8366C4C8, D3DDevice_RunCommandBuffer_hook);  // fc3-nx: XDK 2012 RunCommandBuffer inner (called directly by sub_83325440)
 BANJO_RENUT_HOOK(sub_8365B868, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // katamari-nx: N&B sub_8225D370, D3D_CDevice_BlockOnFence: sig 0.55/0.32
 BANJO_RENUT_HOOK(sub_8365B548, CBlocker_Check_hook);  // D3D_CBlocker_Check  // katamari-nx: N&B sub_82634740, D3D_CBlocker_Check: sig 0.66/0.26
 BANJO_RENUT_HOOK(sub_8365CDD0, IsFencePending_hook);  // D3DDevice_IsFencePending  // katamari-nx: N&B sub_8225D468, D3DDevice_IsFencePending: sig 0.71/0.47

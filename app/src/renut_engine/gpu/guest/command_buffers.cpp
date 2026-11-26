@@ -3605,18 +3605,15 @@ void PatchCommandBuffer(u32 dest_va, const be_u32 *sources, u32 count) {
   }
   {
     std::lock_guard lock(g_async_mutex);
-    const bool pending_hit = [&] {
-      auto it = g_async_pending.find(dest_va);
-      if (it != g_async_pending.end() && !it->second.empty()) {
-        auto aslot = std::move(it->second.front());
-        it->second.pop_front();
-        if (it->second.empty())
-          g_async_pending.erase(it);
-        aslot->buffers = std::move(buffers);
-        aslot->ready = true;
-        g_async_cv.notify_all();
-        return true;
-      }
+    if (auto it = g_async_pending.find(dest_va); it != g_async_pending.end() && !it->second.empty()) {
+      auto aslot = std::move(it->second.front());
+      it->second.pop_front();
+      if (it->second.empty())
+        g_async_pending.erase(it);
+      aslot->buffers = std::move(buffers);
+      aslot->ready = true;
+      g_async_cv.notify_all();
+    } else {
       auto aslot = std::make_shared<AsyncSlot>();
       aslot->buffers = std::move(buffers);
       aslot->ready = true;
@@ -3627,13 +3624,6 @@ void PatchCommandBuffer(u32 dest_va, const be_u32 *sources, u32 count) {
         if (logged++ < 16)
           RGPU_WARN("[FC3DIAG] Async ready queue depth={} cb={:08X}", q.size(), dest_va);
       }
-      return false;
-    }();
-    static uint32_t patch_n = 0;
-    if (patch_n < 64) {
-      ++patch_n;
-      RGPU_INFO("[FC3DIAG] PatchCommandBuffer cb={:08X} count={} src0={:08X} pending_hit={}", dest_va, count,
-                (sources && count) ? u32(sources[0]) : 0u, pending_hit ? 1 : 0);
     }
   }
 }
@@ -4554,13 +4544,11 @@ void QueueRunAsyncCommandBuffer(u32 device_va, u32 command_buffer_va) {
   std::shared_ptr<AsyncSlot> aslot;
   {
     std::lock_guard lock(g_async_mutex);
-    bool ready_hit = false;
     if (auto it = g_async_ready.find(command_buffer_va); it != g_async_ready.end() && !it->second.empty()) {
       aslot = std::move(it->second.front());
       it->second.pop_front();
       if (it->second.empty())
         g_async_ready.erase(it);
-      ready_hit = true;
     } else {
       aslot = std::make_shared<AsyncSlot>();
       auto &q = g_async_pending[command_buffer_va];
@@ -4570,13 +4558,6 @@ void QueueRunAsyncCommandBuffer(u32 device_va, u32 command_buffer_va) {
         if (logged++ < 16)
           RGPU_WARN("[FC3DIAG] Async pending queue depth={} cb={:08X}", q.size(), command_buffer_va);
       }
-    }
-    static uint32_t run_n = 0;
-    if (run_n < 64) {
-      ++run_n;
-      const auto *cb = GuestPtr<const be_u32>(command_buffer_va);
-      RGPU_INFO("[FC3DIAG] QueueRunAsync cb={:08X} ready_hit={} hdr={:08X} f68={:08X} f7C={}", command_buffer_va,
-                ready_hit ? 1 : 0, cb ? u32(cb[0]) : 0u, cb ? u32(cb[0x68 / 4]) : 0u, cb ? u32(cb[0x7C / 4]) : 0u);
     }
   }
   render_thread::Queue([run = std::move(run), aslot = std::move(aslot), command_buffer_va, predication] {
@@ -4588,7 +4569,7 @@ void QueueRunAsyncCommandBuffer(u32 device_va, u32 command_buffer_va) {
           AsyncWaitGuard() { render_thread::NotifyAsyncWaiting(1); }
           ~AsyncWaitGuard() { render_thread::NotifyAsyncWaiting(-1); }
         } wait_guard;
-        g_async_cv.wait_for(lock, std::chrono::milliseconds(500), [&] { return aslot->ready; });
+        g_async_cv.wait_for(lock, std::chrono::milliseconds(2000), [&] { return aslot->ready; });
       }
       if (!aslot->ready) {
         if (auto it = g_async_pending.find(command_buffer_va); it != g_async_pending.end()) {

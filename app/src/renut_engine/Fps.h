@@ -4,6 +4,7 @@
 #include <rex/ui/keybinds.h>
 #include "imgui.h"
 #include "renut_engine/overlays/app_imgui.h"  // renut-ultimate (port 66)
+#include "renut_engine/perf/frame_stats.h"
 #include <chrono>
 #include <memory>
 #include <vector>
@@ -73,28 +74,23 @@ public:
         ImGui::SetNextWindowBgAlpha(0.55f);
         ImGui::Begin("##FPSOverlay", nullptr, flags);
 
-        for (auto& counter : fpsManager->counters) {
-            float fps = counter->averageFps;
-            ImVec4 color;
-            if (fps < 30.0f) color = ImVec4(1.0f, 0.15f, 0.15f, 1.0f);
-            else if (fps < 60.0f) color = ImVec4(1.0f, 0.9f, 0.0f, 1.0f);
-            else if (fps <= 70.0f) color = ImVec4(0.2f, 1.0f, 0.2f, 1.0f);
-            else color = ImVec4(0.2f, 0.6f, 1.0f, 1.0f);
+        const auto stats = renut::frame_stats::Get();
+        const float fps = static_cast<float>(stats.fps);
+        ImVec4 color;
+        if (fps < 20.0f) color = ImVec4(1.0f, 0.25f, 0.25f, 1.0f);
+        else if (fps < 30.0f) color = ImVec4(1.0f, 0.85f, 0.2f, 1.0f);
+        else color = ImVec4(0.25f, 1.0f, 0.35f, 1.0f);
 
-            ImGui::TextColored(color, "%.0f FPS", fps);
-            ImGui::TextColored(color,"cpu: %.1fms", cpuMS);
-            ImGui::TextColored(color,"gpu: %.1fms", gpuMS);
+        if (stats.frame_ms > 0.0) {
+            ImGui::TextColored(color, "%.1f FPS (%.1f ms)", fps, stats.frame_ms);
+        } else {
+            ImGui::TextColored(color, "%.1f FPS", fps);
         }
-
-        float hostFps = static_cast<float>(rex::cvar::Query<double>("present_host_fps"));
-        if (hostFps > 0.5f) {
-            ImGui::TextColored(ImVec4(0.65f, 0.4f, 1.0f, 1.0f), "%.0f FPS (host)", hostFps);
+        if (stats.gpu_known) {
+            ImGui::Text("GPU: %.1f ms", stats.gpu_ms);
         }
-
-        float generatedFps = static_cast<float>(rex::cvar::Query<double>("present_fsr3_generated_fps"));
-        if (generatedFps > 0.5f) {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.85f, 1.0f), "%.0f FPS (generated)",
-                               generatedFps);
+        if (stats.render_thread_known) {
+            ImGui::Text("RT:  %.1f ms", stats.render_thread_ms);
         }
 
         ImGui::End();

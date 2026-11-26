@@ -940,7 +940,7 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   static const Shortcut kShortcuts[] = {
       {HidNpadButton_Up, rex::ui::VirtualKey::kF3},
       {HidNpadButton_Right, rex::ui::VirtualKey::kF4},
-      {HidNpadButton_Down, rex::ui::VirtualKey::kOem3},
+      {HidNpadButton_Down, rex::ui::VirtualKey::kF1},
       {HidNpadButton_Left, rex::ui::VirtualKey::kF7},
   };
 

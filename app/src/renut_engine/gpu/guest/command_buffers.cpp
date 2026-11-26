@@ -3023,6 +3023,10 @@ void Replay(const u8 *running, const BufferSet &buffers, u32 command_buffer_va, 
   u32 hint_fields = 0;  // banjo-nx (2026-10-26)
   const Op *const ops = buffer.ops.data();
   const size_t op_count = buffer.ops.size();
+  if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+    RGPU_INFO("[drawlog] frame {} Replay depth={} cb={:08X} ops={} pred={:08X}", dl_frame, depth, command_buffer_va,
+              op_count, predication);
+  }
   uint64_t replayed_draws = 0;
   // banjo-nx (2026-10-27, banjo_renut_record_extents): the depth's slot extents, unknown until the ops give them (the
   // first op of a buffer gives all).

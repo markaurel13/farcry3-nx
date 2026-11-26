@@ -350,6 +350,7 @@ struct ClearRect {
 // GPU resolves to the tile's rect: the host cuts it to the rect, offsetting
 // it there unless its viewport spans the screen (see ComputeViewport).
 void SetTilesLocked(const ClearRect *rects, u32 count);
+bool DrawLogFrameActive(uint64_t *out_frame = nullptr);
 
 // The predication mask of the RunCommandBuffer being replayed, which the
 // replayed draws' own masks narrow; ~0 outside a replay. Returns the previous.

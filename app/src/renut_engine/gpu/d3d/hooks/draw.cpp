@@ -373,7 +373,10 @@ static void BeginTilingImpl(u32 device, u32 count, u32 rects_va, u32 color_va, u
       width = std::max(width, u32(rect.x2));
       height = std::max(height, u32(rect.y2));
     }
-    render_thread::Queue([tiles, width, height] {
+    render_thread::Queue([tiles, width, height, device, flags, count] {
+      if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+        RGPU_INFO("[drawlog] frame {} BeginTiling device={:08X} flags={:X} count={}", dl_frame, device, flags, count);
+      }
       SetTilingExtentLocked(width, height);
       SetTilesLocked(tiles.data(), u32(tiles.size()));
     });
@@ -543,7 +546,10 @@ static u32 EndTilingImpl(u32 device, bool katamari, u32 resolve_flags, u32 rects
   native::SetViewport(d, kFullViewport);
 
   if (!IsRecordingCommandBuffer(device)) {
-    render_thread::Queue([] {
+    render_thread::Queue([device, dest_texture, count] {
+      if (uint64_t dl_frame = 0; DrawLogFrameActive(&dl_frame)) {
+        RGPU_INFO("[drawlog] frame {} EndTiling device={:08X} dest={:08X} count={}", dl_frame, device, dest_texture, count);
+      }
       SetTilingExtentLocked(0, 0);
       SetTilesLocked(nullptr, 0);
     });

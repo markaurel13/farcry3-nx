@@ -9897,7 +9897,7 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
 
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
-bool DrawLogFrameActive(uint64_t *out_frame = nullptr) {
+bool DrawLogFrameActive(uint64_t *out_frame) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
   if (at <= 0)
     return false;

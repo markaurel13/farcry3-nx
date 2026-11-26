@@ -912,6 +912,13 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
   for (u32 i = 0; i < 5; ++i)
     d.SetPending(i, ~u64(own[i]));
   static uint32_t begin_logged = 0;  // halo3-nx (2026-11-03): what this game's recordings inherit
+  {
+    static std::atomic<uint32_t> n{0};  // FC3 diagnostic
+    const uint32_t i = n.fetch_add(1);
+    if (i < 64 || (i % 256) == 0)
+      RGPU_INFO("[FC3DIAG] BeginCommandBuffer #{} device {:08X} buffer {:08X} flags {:X} tiles {}", i, device_va,
+                command_buffer, flags, tile_count);
+  }
   if (begin_logged < 8) {
     ++begin_logged;
     RGPU_INFO("BeginCommandBuffer {:08X} on device {:08X} (global {:08X}): flags {:X}, inherit tags {:016X} {:016X} {:016X} "
@@ -937,6 +944,12 @@ u32 D3DDevice_BeginCommandBuffer_XDK2012_hook(u32 device_va, u32 command_buffer,
 // Begin); then everything is unbound, and the device is pointed at its side
 // buffer until the next Begin.
 u32 D3DDevice_EndCommandBuffer_hook(u32 device_va) {
+  {
+    static std::atomic<uint32_t> n{0};  // FC3 diagnostic
+    const uint32_t i = n.fetch_add(1);
+    if (i < 64 || (i % 256) == 0)
+      RGPU_INFO("[FC3DIAG] EndCommandBuffer #{} device {:08X}", i, device_va);
+  }
   FlushDeferredVertices(device_va);
   native::Device d = native::DeviceAt(device_va);
   if (!d)
@@ -976,6 +989,13 @@ u32 D3DDevice_EndCommandBuffer_hook(u32 device_va) {
 // (and on a no-hardware device append to a buffer being recorded).
 void D3DDevice_RunCommandBuffer_hook(u32 device_va, u32 command_buffer,
                                      u32 /*predication_select*/) {
+  {
+    static std::atomic<uint32_t> n{0};  // FC3 diagnostic
+    const uint32_t i = n.fetch_add(1);
+    if (i < 64 || (i % 256) == 0)
+      RGPU_INFO("[FC3DIAG] RunCommandBuffer #{} device {:08X} buffer {:08X} recording={}", i, device_va, command_buffer,
+                IsRecordingCommandBuffer(device_va) ? 1 : 0);
+  }
   if (!command_buffer)
     return;
   if (IsRecordingCommandBuffer(device_va)) {

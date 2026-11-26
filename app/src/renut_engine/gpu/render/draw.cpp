@@ -12686,6 +12686,22 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   if (!device.valid())
     return false;
 
+  if (banjo::renut_gpu::ResolveTraceOn()) {  // FC3 diagnostic: the raw device words each draw is taken with
+    static uint32_t fc3_draw_idx = 0;
+    const d3d::Device &fd = device.dev();
+    RGPU_INFO("[FC3DIAG] draw#{} vs_va={:08X} ps_va={:08X} count={} idx={} ColorMask={:08X} CWE={:X}/{:X}/{:X}/{:X} "
+              "RT={:08X}/{:08X}/{:08X}/{:08X} DS={:08X} DepthControl={:08X} HiControl={:08X} Pred={:08X} "
+              "StencilRefMask={:08X} StencilRefMaskBF={:08X}",
+              fc3_draw_idx++, device.U32(d3d::kDeviceOffsetVertexShader), device.U32(d3d::kDeviceOffsetPixelShader),
+              call.count, call.indexed ? 1 : 0, u32(fd.m_ValuesPacket.ColorMask), device.U32(0x3004),
+              device.U32(0x3008), device.U32(0x300C), device.U32(0x3010),
+              device.U32(d3d::kDeviceOffsetRenderTargets), device.U32(d3d::kDeviceOffsetRenderTargets + 4),
+              device.U32(d3d::kDeviceOffsetRenderTargets + 8), device.U32(d3d::kDeviceOffsetRenderTargets + 12),
+              device.U32(d3d::kDeviceOffsetDepthStencil), u32(fd.m_ControlPacket.DepthControl),
+              u32(fd.m_ControlPacket.HiControl), device.U32(d3d::kDeviceOffsetPredication),
+              u32(fd.m_ValuesPacket.StencilRefMask), u32(fd.m_ValuesPacket.StencilRefMaskBF));
+  }
+
   const u32 vs_va = device.U32(d3d::kDeviceOffsetVertexShader);
   auto *vs = FindShaderLocked(vs_va, RecordKind::VertexShader);
   const u32 declaration_va = device.U32(d3d::kDeviceOffsetVertexDeclaration);

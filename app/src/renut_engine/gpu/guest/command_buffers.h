@@ -78,6 +78,10 @@ void FlushRecordedVertices(u32 device_va);
 // buffer inherits).
 void QueueRunCommandBuffer(u32 device_va, u32 command_buffer_va);
 
+// XDK 2012 D3DDevice_RunAsyncCommandBuffer: non-blocking on caller; pairs FIFO
+// with PatchCommandBuffer(command_buffer_va) and waits on the render thread.
+void QueueRunAsyncCommandBuffer(u32 device_va, u32 command_buffer_va);
+
 void ReleaseCommandBuffer(u32 command_buffer_va);
 
 // banjo-nx (2026-10-28, the heap): the spare buffers given back while the heap's room is below 256 MB (checked every

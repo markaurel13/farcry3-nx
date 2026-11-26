@@ -9,9 +9,11 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -680,6 +682,18 @@ private:
 // replaced, not cleared, when the game records it again (BeginRecording).
 RecordMutex g_record_mutex;
 std::unordered_map<u32, std::shared_ptr<HostCommandBuffer>> g_buffers;
+
+struct AsyncSlot {
+  bool ready = false;
+  BufferSet buffers;
+};
+// Never held together with g_record_mutex.
+std::mutex g_async_mutex;
+std::condition_variable g_async_cv;
+std::unordered_map<u32, std::deque<std::shared_ptr<AsyncSlot>>> g_async_ready;
+std::unordered_map<u32, std::deque<std::shared_ptr<AsyncSlot>>> g_async_pending;
+
+void PlanSortedRuns(HostCommandBuffer &b);
 
 // Buffers no recording or queued run holds any more, kept with their capacity:
 // a buffer recorded again is a fresh one while a run holds the old, and
@@ -3547,37 +3561,70 @@ void BeginRecording(u32 device_va, u32 command_buffer_va) {
 }
 
 void PatchCommandBuffer(u32 dest_va, const be_u32 *sources, u32 count) {
-  if (!dest_va || !sources || !count)
+  if (!dest_va)
     return;
-  std::lock_guard lock(g_record_mutex);
-  auto &slot = g_buffers[dest_va];
-  BumpRecordGeneration(dest_va);
-  if (!slot || slot.use_count() > 1) {
-    slot = NewBuffer();
-  } else {
-    ResetForRecording(slot->ops, kMaxKeptArena / 2);
-    ResetForRecording(slot->arena, kMaxKeptArena);
-    slot->ClearSortPlan();
-    slot->id = g_recording_ids.fetch_add(1, std::memory_order_relaxed) + 1;
-    slot->captured.store(false, std::memory_order_release);
-    slot->active_writers.store(0, std::memory_order_release);
+  BufferSet buffers;
+  {
+    std::lock_guard lock(g_record_mutex);
+    auto &slot = g_buffers[dest_va];
+    BumpRecordGeneration(dest_va);
+    if (!slot || slot.use_count() > 1) {
+      slot = NewBuffer();
+    } else {
+      ResetForRecording(slot->ops, kMaxKeptArena / 2);
+      ResetForRecording(slot->arena, kMaxKeptArena);
+      slot->ClearSortPlan();
+      slot->id = g_recording_ids.fetch_add(1, std::memory_order_relaxed) + 1;
+      slot->captured.store(false, std::memory_order_release);
+      slot->active_writers.store(0, std::memory_order_release);
+    }
+    std::memset(slot->set_words, 0, sizeof(slot->set_words));
+    slot->inherit_runs.clear();
+    slot->inherit_built = false;
+    slot->inherit_chunk_ready = false;
+    for (u32 i = 0; sources && i < count; ++i) {
+      const u32 src_va = u32(sources[i]);
+      if (!src_va || src_va == dest_va)
+        continue;
+      Op op;
+      op.kind = OpKind::Run;
+      op.plain_dirty = 0;
+      op.fields = 0;
+      op.vs_dirty = 0;
+      op.ps_dirty = 0;
+      op.command_buffer = src_va;
+      slot->ops.push_back(op);
+    }
+    CaptureBuffers(dest_va, 0, buffers);
   }
-  std::memset(slot->set_words, 0, sizeof(slot->set_words));
-  slot->inherit_runs.clear();
-  slot->inherit_built = false;
-  slot->inherit_chunk_ready = false;
-  for (u32 i = 0; i < count; ++i) {
-    const u32 src_va = u32(sources[i]);
-    if (!src_va || src_va == dest_va)
-      continue;
-    Op op;
-    op.kind = OpKind::Run;
-    op.plain_dirty = 0;
-    op.fields = 0;
-    op.vs_dirty = 0;
-    op.ps_dirty = 0;
-    op.command_buffer = src_va;
-    slot->ops.push_back(op);
+  if (ShadowSortOn()) {
+    for (const auto &[va, recording] : buffers) {
+      if (recording)
+        PlanSortedRuns(*recording);
+    }
+  }
+  {
+    std::lock_guard lock(g_async_mutex);
+    if (auto it = g_async_pending.find(dest_va); it != g_async_pending.end() && !it->second.empty()) {
+      auto aslot = std::move(it->second.front());
+      it->second.pop_front();
+      if (it->second.empty())
+        g_async_pending.erase(it);
+      aslot->buffers = std::move(buffers);
+      aslot->ready = true;
+      g_async_cv.notify_all();
+    } else {
+      auto aslot = std::make_shared<AsyncSlot>();
+      aslot->buffers = std::move(buffers);
+      aslot->ready = true;
+      auto &q = g_async_ready[dest_va];
+      q.push_back(std::move(aslot));
+      if (q.size() > 4) {
+        static uint32_t logged = 0;
+        if (logged++ < 16)
+          RGPU_WARN("[FC3DIAG] Async ready queue depth={} cb={:08X}", q.size(), dest_va);
+      }
+    }
   }
 }
 
@@ -4486,21 +4533,93 @@ void QueueRunCommandBuffer(u32 device_va, u32 command_buffer_va) {
   QueueReplay(run, command_buffer_va, Predication(run->running.data()));
 }
 
-void ReleaseCommandBuffer(u32 command_buffer_va) {
-  std::lock_guard lock(g_record_mutex);
-  if (g_buffers.erase(command_buffer_va)) {
-    BumpRecordGeneration(command_buffer_va);  // banjo-nx: NewOp's per-thread lookups (blur-nx: and its buffer's own)
-    for (size_t i = 0; i < g_pending_vertices.size();) {
-      if (g_pending_vertices[i].command_buffer == command_buffer_va) {
-        g_recording_devices[g_pending_vertices[i].device].pending.fetch_sub(1, std::memory_order_acq_rel);  // blur-nx
-        PendingOf(g_pending_vertices[i].device).fetch_sub(1, std::memory_order_acq_rel);
-        g_pending_vertices[i] = g_pending_vertices.back();
-        g_pending_vertices.pop_back();
-      } else {
-        ++i;
+void QueueRunAsyncCommandBuffer(u32 device_va, u32 command_buffer_va) {
+  FlushDeferredVertices(device_va);
+  const u8 *device = GuestPtr<const u8>(device_va);
+  if (!device)
+    return;
+  auto run = NewRun();
+  run->running.assign(device, device + d3d::kDeviceSnapshotSize);
+  const u32 predication = Predication(run->running.data());
+  std::shared_ptr<AsyncSlot> aslot;
+  {
+    std::lock_guard lock(g_async_mutex);
+    if (auto it = g_async_ready.find(command_buffer_va); it != g_async_ready.end() && !it->second.empty()) {
+      aslot = std::move(it->second.front());
+      it->second.pop_front();
+      if (it->second.empty())
+        g_async_ready.erase(it);
+    } else {
+      aslot = std::make_shared<AsyncSlot>();
+      auto &q = g_async_pending[command_buffer_va];
+      q.push_back(aslot);
+      if (q.size() > 4) {
+        static uint32_t logged = 0;
+        if (logged++ < 16)
+          RGPU_WARN("[FC3DIAG] Async pending queue depth={} cb={:08X}", q.size(), command_buffer_va);
       }
     }
-    SyncPendingCount();
+  }
+  render_thread::Queue([run = std::move(run), aslot = std::move(aslot), command_buffer_va, predication] {
+    BufferSet buffers;
+    {
+      std::unique_lock lock(g_async_mutex);
+      if (!aslot->ready) {
+        g_async_cv.wait_for(lock, std::chrono::milliseconds(2000), [&] { return aslot->ready; });
+      }
+      if (!aslot->ready) {
+        if (auto it = g_async_pending.find(command_buffer_va); it != g_async_pending.end()) {
+          auto &q = it->second;
+          for (auto qit = q.begin(); qit != q.end(); ++qit) {
+            if (*qit == aslot) {
+              q.erase(qit);
+              break;
+            }
+          }
+          if (q.empty())
+            g_async_pending.erase(it);
+        }
+        lock.unlock();
+        static uint32_t logged = 0;
+        if (logged++ < 32)
+          RGPU_WARN("[FC3DIAG] AsyncSlot timeout cb={:08X}", command_buffer_va);
+        return;
+      }
+      buffers = std::move(aslot->buffers);
+    }
+    if (buffers.empty())
+      return;
+    Replay(run->running.data(), buffers, command_buffer_va, 0, predication);
+  });
+}
+
+void ReleaseCommandBuffer(u32 command_buffer_va) {
+  {
+    std::lock_guard lock(g_record_mutex);
+    if (g_buffers.erase(command_buffer_va)) {
+      BumpRecordGeneration(command_buffer_va);  // banjo-nx: NewOp's per-thread lookups (blur-nx: and its buffer's own)
+      for (size_t i = 0; i < g_pending_vertices.size();) {
+        if (g_pending_vertices[i].command_buffer == command_buffer_va) {
+          g_recording_devices[g_pending_vertices[i].device].pending.fetch_sub(1, std::memory_order_acq_rel);  // blur-nx
+          PendingOf(g_pending_vertices[i].device).fetch_sub(1, std::memory_order_acq_rel);
+          g_pending_vertices[i] = g_pending_vertices.back();
+          g_pending_vertices.pop_back();
+        } else {
+          ++i;
+        }
+      }
+      SyncPendingCount();
+    }
+  }
+  {
+    std::lock_guard lock(g_async_mutex);
+    g_async_ready.erase(command_buffer_va);
+    if (auto it = g_async_pending.find(command_buffer_va); it != g_async_pending.end()) {
+      for (auto &slot : it->second)
+        slot->ready = true;
+      g_async_pending.erase(it);
+      g_async_cv.notify_all();
+    }
   }
 }
 

@@ -216,17 +216,24 @@ jobs:
           cmake --build app/out/pc --target renut -j$(nproc)
           ccache -s || true
 
-      - name: Cache Switch deko3d host tools & shader package
+      - name: Cache Switch deko3d host tools
         if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
         uses: actions/cache@v4
         with:
           path: |
             out/deko3d_tools/spirv-cross-build/spirv-cross
             out/deko3d_tools/uam-build/uam
-            app/out/renut_switch
-          key: deko3d-switch-prep-v2-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/shaders/host/**', 'tools/deko3d_build_tools.sh', 'tools/deko3d_shaders.py', 'tools/deko3d_glsl.py', 'tools/deko3d_glsl_opt.py', 'tools/deko3d_shader_package.py', 'tools/deko3d_host_shader.py', 'tools/renut_switch_shader_cache.py', 'app/thirdparty/uam/**') }}
+          key: deko3d-host-tools-v1-${{ hashFiles('tools/deko3d_build_tools.sh', 'app/thirdparty/uam/**') }}
           restore-keys: |
-            deko3d-switch-prep-
+            deko3d-host-tools-v1-
+
+      - name: Cache Switch deko3d shader package
+        if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/out/renut_switch
+          key: deko3d-switch-shaders-v3-${{ hashFiles('app/shader_capture.tar.gz', 'app/src/renut_engine/gpu/shaders/host/**', 'tools/deko3d_shaders.py', 'tools/deko3d_glsl.py', 'tools/deko3d_glsl_opt.py', 'tools/deko3d_shader_package.py', 'tools/deko3d_variant_cache.py', 'tools/deko3d_host_shader.py', 'tools/renut_switch_shader_cache.py', 'app/thirdparty/uam/**') }}
 
       - name: Prepare Switch deko3d shaders & host tools
         if: ${{ github.event_name == 'push' || inputs.build_switch == true }}
@@ -240,17 +247,18 @@ jobs:
           if [ ! -f app/out/renut_switch/deko3d_glsl_switch.cpp ] || [ ! -f app/out/renut_switch/shader_cache_switch.cpp ]; then
             python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs $(nproc) --no-uam
             python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs $(nproc)
+            python3 -c 'import os; p="out/deko3d_shaders/glsl_opt/ps_DDF57F151C09F70E.glsl"; t=open(p).read() if os.path.isfile(p) else ""; print("ps_DDF57F151C09F70E:", len(t), "bytes, g_sasrtPlainFetch=", t.count("g_sasrtPlainFetch"), "textureGather=", t.count("textureGather"))'
             python3 tools/deko3d_shader_package.py --glsl out/deko3d_shaders/glsl_opt --out app/out/renut_switch
             python3 tools/renut_switch_shader_cache.py --pc app/out/pc
           fi
-          if [ ! -f app/out/renut_switch/deko3d_shaders_f77247.bin ]; then
+          if [ ! -f app/out/renut_switch/deko3d_shaders.bin ]; then
             if [ ! -d out/deko3d_shaders/glsl_opt ]; then
               python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs $(nproc) --no-uam
               python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs $(nproc)
             fi
-            UAM_BANJO_FLAGS=77247 python3 tools/deko3d_variant_cache.py \
+            UAM_BANJO_FLAGS=1471 python3 tools/deko3d_variant_cache.py \
               --generic --glsl out/deko3d_shaders/glsl_opt \
-              --out app/out/renut_switch/deko3d_shaders_f77247.bin --jobs $(nproc)
+              --out app/out/renut_switch/deko3d_shaders.bin --jobs $(nproc)
           fi
           if [ ! -f app/out/renut_switch/host_shaders/target_readback_cs.deko3d.h ]; then
             mkdir -p app/out/renut_switch/host_shaders
@@ -396,8 +404,8 @@ jobs:
           [ -n "$NRO" ] || { echo "::error::renut.nro was not produced"; exit 1; }
           cp "$NRO" out/switch_sd/switch/fc3-nx/fc3.nro
           cp app/fc3_switch.toml out/switch_sd/switch/fc3-nx/fc3.toml
-          if [ -f app/out/renut_switch/deko3d_shaders_f77247.bin ]; then
-            cp app/out/renut_switch/deko3d_shaders_f77247.bin out/switch_sd/switch/fc3-nx/deko3d_shaders_f77247.bin
+          if [ -f app/out/renut_switch/deko3d_shaders.bin ]; then
+            cp app/out/renut_switch/deko3d_shaders.bin out/switch_sd/switch/fc3-nx/deko3d_shaders.bin
           fi
           mkdir -p out/switch_elf
           ELF="$(find app/out/switch -maxdepth 2 -type f \( -name 'renut' -o -name 'renut.elf' \) | head -n 1)"

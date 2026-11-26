@@ -4,13 +4,18 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git wget unzip xz-utils zstd \
+    lsb-release software-properties-common gnupg \
     build-essential cmake ninja-build pkg-config ccache \
-    clang lld \
     glslang-tools \
     python3 python3-dev python3-pip python3-xxhash python3-pil python3-yaml \
     libx11-xcb-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
     libxfixes-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
     libvulkan-dev libasound2-dev libpulse-dev \
+    && curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh \
+    && chmod +x /tmp/llvm.sh \
+    && /tmp/llvm.sh 20 \
+    && apt-get install -y --no-install-recommends clang-20 lld-20 \
+    && rm -f /tmp/llvm.sh \
     && rm -rf /var/lib/apt/lists/*
 
 # Ensure switch-dev (libnx, libdeko3d, elf2nro, nacptool) is installed

@@ -63,11 +63,28 @@ if [ "$SWITCH_ONLY" = "0" ]; then
 
   # 3. Stage 1 PC build (needed for codegen + spirv + shader_cache_switch)
   echo "[3/5] Configuring & building Stage 1 (PC Linux renut)..."
-  CC_BIN="$(command -v clang-20 || command -v clang)"
-  CXX_BIN="$(command -v clang++-20 || command -v clang++)"
+  if ! command -v clang-20 >/dev/null 2>&1 && ! command -v clang-19 >/dev/null 2>&1 && ! command -v clang-18 >/dev/null 2>&1; then
+    CLANG_VER="$(clang --version 2>/dev/null | sed -nE 's/.*clang version ([0-9]+).*/\1/p' | head -n1 || echo 0)"
+    if [ "${CLANG_VER:-0}" -lt 18 ]; then
+      echo "Installing Clang 20 + LLD 20 (ReXGlue requires Clang >= 18)..."
+      SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+      $SUDO apt-get update
+      $SUDO apt-get install -y --no-install-recommends lsb-release software-properties-common gnupg wget
+      curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+      $SUDO bash /tmp/llvm.sh 20
+      $SUDO apt-get install -y --no-install-recommends clang-20 lld-20
+      rm -f /tmp/llvm.sh
+    fi
+  fi
+  CC_BIN="$(command -v clang-20 || command -v clang-19 || command -v clang-18 || command -v clang)"
+  CXX_BIN="$(command -v clang++-20 || command -v clang++-19 || command -v clang++-18 || command -v clang++)"
   LD_FLAG=""
   if command -v lld-20 >/dev/null 2>&1; then
     LD_FLAG="-fuse-ld=lld-20"
+  elif command -v lld-19 >/dev/null 2>&1; then
+    LD_FLAG="-fuse-ld=lld-19"
+  elif command -v lld-18 >/dev/null 2>&1; then
+    LD_FLAG="-fuse-ld=lld-18"
   elif command -v ld.lld >/dev/null 2>&1; then
     LD_FLAG="-fuse-ld=lld"
   fi

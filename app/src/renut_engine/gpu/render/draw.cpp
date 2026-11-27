@@ -14607,7 +14607,7 @@ void DropReplacedRanges() {
       return false;
     dropped += entry.second.bytes;
     whole_gone |= entry.second.whole;
-    DropCachedCopy(entry.second);
+    DropCachedCopy(const_cast<CachedStream &>(entry.second));
     return true;
   });
   const size_t indices = std::erase_if(g_index_cache, [&](auto &entry) {
@@ -14617,7 +14617,7 @@ void DropReplacedRanges() {
         !held(k.src, k.src + size_t(k.count) * size, 0, 0x100u | k.endian, size))
       return false;
     dropped += entry.second.bytes;
-    DropCachedIndices(entry.second);
+    DropCachedIndices(const_cast<CachedIndices &>(entry.second));
     return true;
   });
   if (streams || indices) {
@@ -14831,7 +14831,7 @@ void AdvanceStreamCacheFrameLocked() {
           return true;
         }
         whole_gone |= c.whole;
-        DropCachedCopy(entry.second);
+        DropCachedCopy(const_cast<CachedStream &>(entry.second));
         return true;
       });
   g_ranges_forgotten += ranges_gone;
@@ -14879,7 +14879,7 @@ void AdvanceStreamCacheFrameLocked() {
     if (g_stream_cache_frame - entry.second.last_used < idle_frames)
       return false;
     whole_gone |= entry.first.primitive == kWholeIndexPrimitive;
-    DropCachedIndices(entry.second);
+    DropCachedIndices(const_cast<CachedIndices &>(entry.second));
     return true;
   });
   // The memos, the last-copy pointers and every mesh and geometry object's answer name entries: cleared when entries

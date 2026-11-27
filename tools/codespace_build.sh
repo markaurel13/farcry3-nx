@@ -153,7 +153,9 @@ if [ "$SWITCH_ONLY" = "0" ]; then
     rm -f app/generated/codegen.stamp app/generated/codegen.build.stamp
   fi
   if [ ! -f app/generated/codegen.stamp ]; then
-    cmake --build app/out/pc --target renut_codegen -j"$JOBS"
+    cmake --build app/out/pc --target rexglue -j"$JOBS"
+    (cd app && "$ROOT/sdk/out/linux-amd64/rexglue" codegen "$ROOT/app/renut_manifest.toml" --ignore-stamp)
+    REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
   fi
 
   python3 - <<'PY'

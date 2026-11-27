@@ -148,6 +148,14 @@ if [ "$SWITCH_ONLY" = "0" ]; then
       -DREXSDK_DIR="$ROOT/sdk"
   fi
 
+  if [ -f app/generated/codegen.stamp ] && { [ app/overrides.toml -nt app/generated/codegen.stamp ] || ! grep -q "0x823EDED8" app/generated/renut_init.cpp 2>/dev/null; }; then
+    echo "overrides.toml updated; forcing rexglue codegen..."
+    rm -f app/generated/codegen.stamp app/generated/codegen.build.stamp
+  fi
+  if [ ! -f app/generated/codegen.stamp ]; then
+    cmake --build app/out/pc --target renut_codegen -j"$JOBS"
+  fi
+
   python3 - <<'PY'
 import glob, re
 files = sorted(glob.glob("app/generated/renut_recomp.*.cpp"))
@@ -205,6 +213,7 @@ PY
 
   python3 tools/direct_calls.py --redo
   python3 tools/direct_calls.py --check
+  [ -f app/generated/sources.cmake ] && touch app/generated/codegen.build.stamp
 
   mkdir -p out/deko3d_shaders/spirv
   export BANJO_DEKO3D_SPIRV_DIR="$ROOT/out/deko3d_shaders/spirv"

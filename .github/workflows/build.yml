@@ -1,8 +1,6 @@
 name: Build FC3-NX (Cloud)
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       build_switch:

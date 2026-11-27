@@ -150,23 +150,27 @@ if [ "$SWITCH_ONLY" = "0" ]; then
 import glob, re
 for path in sorted(glob.glob("app/generated/renut_recomp.*.cpp")):
     txt = open(path, "r", encoding="utf-8").read()
-    if "goto loc_83494048;" in txt and "loc_83494048:" not in txt:
-        m = re.search(r"DEFINE_REX_FUNC\(sub_83493B70\)\s*\{.*?\n\}", txt, re.S)
-        if m:
-            block = m.group(0)
-            epilogue = (
-                "\treturn;\n"
-                "loc_83494044:\n"
-                "\tREX_STORE_D_U8(r21.u32, 0, r19.u8);\n"
-                "loc_83494048:\n"
-                "\tctx.r1.s64 = ctx.r1.s64 + 656;\n"
-                "\tf30.u64 = REX_LOAD_D_U64(ctx.r1.u32, -128);\n"
-                "\tf31.u64 = REX_LOAD_D_U64(ctx.r1.u32, -120);\n"
-                "\treturn;\n}"
-            )
-            txt = txt[:m.start()] + block[:-1] + epilogue + txt[m.end():]
-            open(path, "w", encoding="utf-8").write(txt)
-            print(f"Patched sub_83493B70 epilogue in {path}")
+    for fn, lbl, lbl_prev, adj in [
+        ("sub_83493B70", "loc_83494048", "loc_83494044", 656),
+        ("sub_834AFC08", "loc_834B00E0", "loc_834B00DC", 240),
+    ]:
+        if f"goto {lbl_prev};" in txt and f"{lbl_prev}:" not in txt:
+            m = re.search(rf"DEFINE_REX_FUNC\({fn}\)\s*\{{.*?\n\}}", txt, re.S)
+            if m:
+                block = m.group(0)
+                epilogue = (
+                    "\treturn;\n"
+                    f"{lbl_prev}:\n"
+                    "\tREX_STORE_D_U8(r21.u32, 0, r19.u8);\n"
+                    f"{lbl}:\n"
+                    f"\tctx.r1.s64 = ctx.r1.s64 + {adj};\n"
+                    "\tf30.u64 = REX_LOAD_D_U64(ctx.r1.u32, -128);\n"
+                    "\tf31.u64 = REX_LOAD_D_U64(ctx.r1.u32, -120);\n"
+                    "\treturn;\n}"
+                )
+                txt = txt[:m.start()] + block[:-1] + epilogue + txt[m.end():]
+                open(path, "w", encoding="utf-8").write(txt)
+                print(f"Patched {fn} epilogue in {path}")
 PY
 
   python3 tools/direct_calls.py --redo

@@ -148,13 +148,15 @@ if [ "$SWITCH_ONLY" = "0" ]; then
       -DREXSDK_DIR="$ROOT/sdk"
   fi
 
-  if [ -f app/generated/codegen.stamp ] && { [ app/overrides.toml -nt app/generated/codegen.stamp ] || ! grep -q "0x823EDED8" app/generated/renut_init.cpp 2>/dev/null; }; then
+  if [ -f app/generated/codegen.stamp ] && ! grep -q "0x823EDED8" app/generated/renut_init.cpp 2>/dev/null; then
     echo "overrides.toml updated; forcing rexglue codegen..."
     rm -f app/generated/codegen.stamp app/generated/codegen.build.stamp
   fi
   if [ ! -f app/generated/codegen.stamp ]; then
     cmake --build app/out/pc --target rexglue -j"$JOBS"
     (cd app && "$ROOT/sdk/out/linux-amd64/rexglue" codegen "$ROOT/app/renut_manifest.toml" --ignore-stamp)
+    REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
+  elif [ ! -f out/leaf_live_out.json ]; then
     REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
   fi
 

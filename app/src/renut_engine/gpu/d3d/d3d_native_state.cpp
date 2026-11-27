@@ -729,8 +729,8 @@ constexpr SamplerStateFn kSamplerStateFns[kSamplerStates] = {
 };
 
 // N&B's state tables: {getter, setter, default} per state.
-constexpr u32 kRenderStateTable = 0x83E2F1D8;   // fc3-nx: sub_836723F8 (D3D_InitializeApiState)
-constexpr u32 kSamplerStateTable = 0x83E2F698;  // fc3-nx: sub_836723F8 (D3D_InitializeApiState)
+constexpr u32 kRenderStateTable = 0x83E3F478;   // fc3-nx TU5: sub_8368DFC8 (D3D_InitializeApiState)
+constexpr u32 kSamplerStateTable = 0x83E3F938;  // fc3-nx TU5: sub_8368DFC8 (D3D_InitializeApiState)
 constexpr u32 kTextureSamplers = 26;
 
 u32 TableWord(u32 table, u32 index, u32 field) {
@@ -1370,7 +1370,7 @@ namespace {
 
 // Per D3DFORMAT (low 6 bits) its format description; 0xF00 marks a float
 // depth format (word_82005200).
-constexpr u32 kFormatTable = 0x8216F588;  // fc3-nx: sub_83656E78 (XGSetSurfaceHeader)
+constexpr u32 kFormatTable = 0x821708D8;  // fc3-nx TU5: sub_83672A48 (XGSetSurfaceHeader)
 // The register packets between RB_COPY_CONTROL and RB_COPY_DEST_INFO.
 constexpr u32 kCopyControl = 0x2A18;
 constexpr u32 kCopyDestInfo = 0x2A24;

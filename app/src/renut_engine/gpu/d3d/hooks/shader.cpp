@@ -973,7 +973,7 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 // fc3-nx: FC3 uses split XGSet*ShaderHeader (sub_8365E980 / sub_8365E948) + XGRegister*Shader (sub_8365E9C0 / sub_8365E120).
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D6120, D3DDevice_CreateVertexShader_hook);
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D6010, D3DDevice_CreatePixelShader_hook);
-BANJO_RENUT_HOOK(sub_8365E680, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration
-BANJO_RENUT_HOOK(sub_836694E8, D3DVertexShader_Bind_flags_hook);  // D3DVertexShader_Bind (5-arg XDK 2012 form)
-BANJO_RENUT_HOOK(sub_8365E9C0, XGRegisterVertexShader_hook);  // XGRegisterVertexShader
-BANJO_RENUT_HOOK(sub_8365E120, XGRegisterPixelShader_hook);   // XGRegisterPixelShader
+BANJO_RENUT_HOOK(sub_8367A250, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration
+BANJO_RENUT_HOOK(sub_836850B8, D3DVertexShader_Bind_flags_hook);  // D3DVertexShader_Bind (5-arg XDK 2012 form)
+BANJO_RENUT_HOOK(sub_8367A590, XGRegisterVertexShader_hook);  // XGRegisterVertexShader
+BANJO_RENUT_HOOK(sub_83679CF0, XGRegisterPixelShader_hook);   // XGRegisterPixelShader

@@ -18,8 +18,8 @@
 #include <mutex>
 
 REX_EXTERN(__imp__sub_83328558);
-REX_EXTERN(sub_83323A28);
-REX_EXTERN(sub_8332A740);
+REX_EXTERN(sub_8333A808);
+REX_EXTERN(sub_83341690);
 
 namespace {
 
@@ -35,7 +35,7 @@ uint32_t ReadGuestU32BE(const uint8_t* base, uint32_t va) {
 }
 
 void DrainRetireRing(const PPCContext& caller_ctx, uint8_t* base) {
-  constexpr uint32_t kRetireRingVa = 0x83F70B20u;
+  constexpr uint32_t kRetireRingVa = 0x83F81630u;
   // Quick lock-free check: head (+0) == tail (+4) means retire ring is empty.
   if (ReadGuestU32BE(base, kRetireRingVa) ==
       ReadGuestU32BE(base, kRetireRingVa + 4)) {
@@ -48,7 +48,7 @@ void DrainRetireRing(const PPCContext& caller_ctx, uint8_t* base) {
     s.r1.u32 = caller_ctx.r1.u32 - 64u;
     s.r3.u64 = kRetireRingVa;
     s.r4.u64 = slot_va;
-    sub_83323A28(s, base);
+    sub_8333A808(s, base);
     if ((s.r3.u32 & 0xFFu) == 0) {
       break;
     }
@@ -59,15 +59,15 @@ void DrainRetireRing(const PPCContext& caller_ctx, uint8_t* base) {
     s = caller_ctx;
     s.r1.u32 = caller_ctx.r1.u32 - 64u;
     s.r3.u64 = wrapper;
-    sub_8332A740(s, base);
+    sub_83341690(s, base);
   }
 }
 
 }  // namespace
 
-REX_HOOK_RAW(sub_83328558) {
+REX_HOOK_RAW(sub_8333F448) {
   std::lock_guard<std::recursive_mutex> lock(RetireMutex());
-  constexpr uint32_t kFreePoolVa = 0x83F71B30u;
+  constexpr uint32_t kFreePoolVa = 0x83F82640u;
   DrainRetireRing(ctx, base);
 
   // If the free pool is still empty, flush any completed GPU callbacks and

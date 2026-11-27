@@ -60,11 +60,13 @@ if [ "$SWITCH_ONLY" = "0" ]; then
     mkdir -p app/out/pc/shader_capture
     tar -xzf app/shader_capture.tar.gz -C app/out/pc/shader_capture
   fi
-  if [ ! -f app/assets/default.xex ]; then
-    if [ -f assets/game_root/default.xex ]; then
-      cp assets/game_root/default.xex app/assets/default.xex
-      [ -f assets/game_root/shadersobj.dat ] && cp assets/game_root/shadersobj.dat app/assets/shadersobj.dat
-    elif command -v gh >/dev/null 2>&1 && gh release view xex-assets >/dev/null 2>&1; then
+  if [ -f assets/game_root/default.xex ]; then
+    if [ ! -e app/assets/default.xex ] || ! cmp -s assets/game_root/default.xex app/assets/default.xex; then
+      cp -f assets/game_root/default.xex app/assets/default.xex
+    fi
+    [ -f assets/game_root/shadersobj.dat ] && [ ! -e app/assets/shadersobj.dat ] && cp assets/game_root/shadersobj.dat app/assets/shadersobj.dat
+  elif [ ! -f app/assets/default.xex ]; then
+    if command -v gh >/dev/null 2>&1 && gh release view xex-assets >/dev/null 2>&1; then
       echo "Downloading default.xex from private release 'xex-assets'..."
       gh release download xex-assets -p "default.xex" -D app/assets
       gh release download xex-assets -p "shadersobj.dat" -D app/assets || true

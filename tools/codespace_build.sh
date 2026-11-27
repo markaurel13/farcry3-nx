@@ -25,13 +25,26 @@ done
 
 echo "=== FC3-NX Build (jobs=$JOBS, switch_only=$SWITCH_ONLY, force_shaders=$FORCE_SHADERS, uam_flags=$UAM_FLAGS) ==="
 
-# 1. DXC for XenosRecomp
+# 1. DXC for XenosRecomp (use v1.8.2505.1 if host GLIBC < 2.38, e.g. devkita64 Debian/Ubuntu 22.04)
 DXC_BIN="app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux"
 DXC_LIB="app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64/libdxcompiler.so"
+HOST_GLIBC="$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' || echo 2.34)"
+NEED_DXC=0
 if [ ! -x "$DXC_BIN" ] || [ ! -f "$DXC_LIB" ]; then
-  echo "[1/5] Installing DXC Linux binaries..."
+  NEED_DXC=1
+elif ! python3 -c "import sys; sys.exit(0 if tuple(map(int, '$HOST_GLIBC'.split('.'))) >= (2, 38) else 1)" && nm -D "$DXC_LIB" 2>/dev/null | grep -q 'GLIBC_2\.3[89]'; then
+  echo "Existing libdxcompiler.so requires GLIBC >= 2.38 (host has $HOST_GLIBC); replacing with GLIBC-2.34 compatible DXC..."
+  NEED_DXC=1
+fi
+if [ "$NEED_DXC" = "1" ]; then
+  echo "[1/5] Installing DXC Linux binaries (host GLIBC $HOST_GLIBC)..."
   mkdir -p "$(dirname "$DXC_BIN")" "$(dirname "$DXC_LIB")"
-  curl -sL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz -o /tmp/dxc.tar.gz
+  if python3 -c "import sys; sys.exit(0 if tuple(map(int, '$HOST_GLIBC'.split('.'))) >= (2, 38) else 1)"; then
+    DXC_URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz"
+  else
+    DXC_URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/linux_dxc_2025_07_14.x86_64.tar.gz"
+  fi
+  curl -sL "$DXC_URL" -o /tmp/dxc.tar.gz
   tar -xzf /tmp/dxc.tar.gz -C /tmp ./lib/libdxcompiler.so ./bin/dxc
   mv /tmp/lib/libdxcompiler.so "$DXC_LIB"
   mv /tmp/bin/dxc "$DXC_BIN"

@@ -245,6 +245,8 @@ export CCACHE_DIR="$ROOT/.ccache-switch"
 cmake -B app/out/switch -S app -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DBANJO_SWITCH_LTO=ON \
+  -DBANJO_SWITCH_LTO_JOBS="$JOBS" \
   -DBANJO_GLSLANG_VALIDATOR="$(command -v glslangValidator)" \
   -DBANJO_PREBUILT_HOST_SHADERS_DIR="$ROOT/app/out/renut_switch/host_shaders" \
   -DPython3_EXECUTABLE=/usr/bin/python3 \

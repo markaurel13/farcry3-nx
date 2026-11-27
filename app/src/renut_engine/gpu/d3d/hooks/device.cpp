@@ -95,7 +95,7 @@ using namespace renut::gpu;
 
 // Kernel exports the device code uses.
 // fc3-nx: GetCurrentThreadId is sub_8362B6A8 (`lwz r11,256(r13); lwz r3,332(r11); blr`).
-REX_IMPORT(__imp__sub_8362B6A8, GuestGetCurrentThreadId, u32());
+REX_IMPORT(__imp__sub_83647278, GuestGetCurrentThreadId, u32());
 REX_IMPORT(__imp__RtlInitializeCriticalSection, RtlInitializeCriticalSection, void(u32));
 REX_IMPORT(__imp__KeQueryPerformanceFrequency, KeQueryPerformanceFrequency, u32());
 REX_IMPORT(__imp__KeGetCurrentProcessType, KeGetCurrentProcessType, u32());

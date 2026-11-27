@@ -17,7 +17,7 @@
 #include <cstdint>
 #include <mutex>
 
-REX_EXTERN(__imp__sub_83328558);
+REX_EXTERN(__imp__sub_8333F448);
 REX_EXTERN(sub_8333A808);
 REX_EXTERN(sub_83341690);
 
@@ -78,5 +78,5 @@ REX_HOOK_RAW(sub_8333F448) {
     DrainRetireRing(ctx, base);
   }
 
-  __imp__sub_83328558(ctx, base);
+  __imp__sub_8333F448(ctx, base);
 }

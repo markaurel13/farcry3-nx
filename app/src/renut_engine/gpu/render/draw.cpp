@@ -1137,6 +1137,9 @@ struct FetchCover {
   uint64_t generation = 0;
   const plume::RenderBuffer *buffer = nullptr;
   u32 offset = 0;
+  uint64_t made_serial = 0;
+  uint64_t ring_resets = 0;
+  uint64_t checked_serial = 0;
 };
 constexpr u32 kFetchCoverCount = 16;
 FetchCover g_fetch_covers[kFetchCoverCount];
@@ -1145,9 +1148,13 @@ u32 g_fetch_cover_next = 0;
 bool FindFetchCover(const u8 *src, u32 size, const plume::RenderBuffer *chunk, u32 &out_offset) {
   if (!src || !size || !chunk)
     return false;
-  for (const FetchCover &cov : g_fetch_covers) {
-    if (cov.generation == g_fetch_copy_generation && cov.buffer == chunk && cov.src <= src &&
-        size_t(src - cov.src) + size <= cov.size && ((src - cov.src) & 3) == 0) {
+  for (FetchCover &cov : g_fetch_covers) {
+    if (cov.buffer != chunk || !cov.src || cov.src > src ||
+        size_t(src - cov.src) + size > cov.size || ((src - cov.src) & 3) != 0) {
+      continue;
+    }
+    if (cov.generation == g_fetch_copy_generation ||
+        KickHeld(cov.src, cov.size, cov.made_serial, cov.ring_resets, cov.checked_serial)) {
       out_offset = cov.offset + u32(src - cov.src);
       return true;
     }
@@ -7764,7 +7771,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
                    0, dst};
           if (c.size >= 4096u) {
             g_fetch_covers[g_fetch_cover_next++ & (kFetchCoverCount - 1)] = {
-                c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at};
+                c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at, g_flush_serial + 1, UploadRing::Resets(), 0};
           }
         }
       } else {
@@ -10186,6 +10193,7 @@ static size_t GuestReadablePrefix(const u8 *p, size_t len) {
 }
 
 void FlushVertexFillsLocked() {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kFlushFills);
   ++g_flush_serial;  // banjo-nx: banjo_renut_exact_streams' intervals
   banjo::renut_gpu::CountKick();
   static uint32_t unreadable_logged = 0;  // dishonored-nx (2026-10-30; port 101)

@@ -4,6 +4,7 @@
  *          list management for the native renderer.
  */
 #include "renut_engine/gpu/backend/video.h"
+#include "renut_engine/gpu/stage_census.h"
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 
 #include <cstdio>
@@ -1344,6 +1345,7 @@ std::string Video::LatencyTrimReport() {
 }
 
 void Video::KickLocked() {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kKickLocked);
   auto &s = State();
   if (!s.list_open || !IsDeko3D())
     return;

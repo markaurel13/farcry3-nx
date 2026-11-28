@@ -1305,7 +1305,7 @@ std::string Report(double seconds) {
   static constexpr const char *kNames[kStageCount] = {
       "FastDrawLocked", "DrawStateLocked", "FillTextures", "constants", "BindTargets", "setPipeline", "BindStreams",
       "WholeGeometryTry", "host draw", "CardsProve", "Upload", "RefreshBindingLocked", "ResolveTargetsLocked",
-      "render items", "NewOp", "BeginCommandBuffer fence"};
+      "render items", "NewOp", "BeginCommandBuffer fence", "FlushFills", "KickLocked"};
 #if defined(__SWITCH__)
   const double tick_ms = 1000.0 / double(armGetSystemTickFreq());
 #else

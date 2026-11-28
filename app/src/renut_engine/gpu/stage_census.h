@@ -37,6 +37,8 @@ enum Stage : uint32_t {
   kRunItem,        // a render-thread item (render_thread.cpp Execute)
   kNewOp,          // command_buffers.cpp NewOp (the job threads)
   kBeginCbFence,   // D3DDevice_BeginCommandBuffer's BlockOnFence (the job threads)
+  kFlushFills,     // FlushVertexFillsLocked (stream conversions + fetch copies)
+  kKickLocked,     // Video::KickLocked (ring cleaner wait + executeCommandLists)
   kStageCount
 };
 

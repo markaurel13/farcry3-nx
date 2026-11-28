@@ -224,6 +224,7 @@ set(RENUT_SOURCES
     # On/off switches and the startup summary of every performance enhancement (src/cpu/banjo_enhancements.h).
     src/cpu/banjo_enhancements.cpp
     src/cpu/fc3_cmdbuf_retire.cpp
+    src/cpu/fc3_dunia_tweaks.cpp
     # sa2-nx's CPU rounds: the PC side of the post-codegen self-checks and the censuses (empty on the Switch), and
     # the start-up check of every instruction form that only one processor has.
     src/cpu/banjo_codegen_checks.cpp

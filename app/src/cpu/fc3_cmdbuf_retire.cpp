@@ -12,6 +12,7 @@
 #include <rex/hook.h>
 #include <rex/ppc.h>
 
+#include "cpu/fc3_dunia_tweaks.h"
 #include "renut_engine/gpu/guest/callbacks.h"
 
 #include <cstdint>
@@ -67,6 +68,7 @@ void DrainRetireRing(const PPCContext& caller_ctx, uint8_t* base) {
 
 REX_HOOK_RAW(sub_8333F448) {
   std::lock_guard<std::recursive_mutex> lock(RetireMutex());
+  fc3::dunia_tweaks::Tick(base);
   constexpr uint32_t kFreePoolVa = 0x83F82640u;
   DrainRetireRing(ctx, base);
 

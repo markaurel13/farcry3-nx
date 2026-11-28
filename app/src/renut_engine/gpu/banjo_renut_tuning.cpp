@@ -1287,10 +1287,12 @@ REXCVAR_DEFINE_BOOL(blur_renut_diag_stage_census, false, "Banjo/Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 namespace renut::gpu::census {
 Acc g_acc[kStageCount];
+#if !defined(RENUT_DIAG_CENSUS_OFF)
 bool On() {
   static const bool on = REXCVAR_GET(blur_renut_diag_stage_census);
   return on;
 }
+#endif
 std::string Report(double seconds) {
   if (!On() || seconds <= 0.0)
     return {};

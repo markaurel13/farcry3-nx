@@ -28,7 +28,7 @@ echo "=== FC3-NX Build (jobs=$JOBS, switch_only=$SWITCH_ONLY, force_shaders=$FOR
 # 1. DXC for XenosRecomp (use v1.8.2505.1 if host GLIBC < 2.38, e.g. devkita64 Debian/Ubuntu 22.04)
 DXC_BIN="app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/x64/dxc-linux"
 DXC_LIB="app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64/libdxcompiler.so"
-HOST_GLIBC="$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' || echo 2.34)"
+HOST_GLIBC="$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' | head -n1 | tr -d '\r\n' || echo 2.34)"
 NEED_DXC=0
 if [ ! -x "$DXC_BIN" ] || [ ! -f "$DXC_LIB" ]; then
   NEED_DXC=1

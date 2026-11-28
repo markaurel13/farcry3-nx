@@ -221,21 +221,25 @@ void ApplyOverrides(uint8_t* base, uint32_t cfg) {
 }  // namespace
 
 void Tick(uint8_t* base) {
-  static std::atomic<uint32_t> s_calls{0};
-  if ((s_calls.fetch_add(1, std::memory_order_relaxed) & 31u) != 0u) {
-    return;
-  }
   const uint32_t cfg = ReadU32BE(base, kRenderConfigPtrVa);
   if (cfg == 0u) {
     return;
   }
 
   if (REXCVAR_GET(fc3_dunia_log_props)) {
-    static std::string s_last_logged;
-    std::string snap = FormatSnapshot(base, cfg);
-    if (snap != s_last_logged) {
-      s_last_logged = snap;
-      REXLOG_INFO("[dunia_cfg] {}", snap);
+    static uint32_t s_last_cfg = 0;
+    static uint32_t s_last_pfx = 0;
+    static uint32_t s_last_csm = 0;
+    const uint32_t cur_pfx = ReadU32BE(base, cfg + kOffQuality + 40);
+    const uint32_t cur_csm = ReadU32BE(base, cfg + kOffShadow + 56);
+    if (cfg != s_last_cfg || cur_pfx != s_last_pfx || cur_csm != s_last_csm) {
+      REXLOG_INFO("[dunia_cfg:before] {}", FormatSnapshot(base, cfg));
+      ApplyOverrides(base, cfg);
+      REXLOG_INFO("[dunia_cfg:after]  {}", FormatSnapshot(base, cfg));
+      s_last_cfg = cfg;
+      s_last_pfx = ReadU32BE(base, cfg + kOffQuality + 40);
+      s_last_csm = ReadU32BE(base, cfg + kOffShadow + 56);
+      return;
     }
   }
 

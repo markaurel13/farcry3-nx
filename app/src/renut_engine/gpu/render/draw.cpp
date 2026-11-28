@@ -1119,13 +1119,28 @@ struct FetchCopy {
   uint64_t checked_serial = 0;
   const u8 *host = nullptr;
 };
-constexpr u32 kFetchCopyBits = 12;  // fc3-nx: 4,096 entries (was 1,024) to avoid direct-mapped evictions
-FetchCopy g_fetch_copies[1u << kFetchCopyBits];
+constexpr u32 kFetchCopySets = 1024;
+constexpr u32 kFetchCopyWays = 4;
+struct FetchCopySet {
+  FetchCopy ways[kFetchCopyWays];
+  u32 next = 0;
+};
+FetchCopySet g_fetch_copies[kFetchCopySets];
 uint64_t g_fetch_copy_generation = 1;
 
-FetchCopy &FetchCopyFor(const u8 *src, u32 size) {
+FetchCopy &FetchCopyFor(const u8 *src, u32 size, const plume::RenderBuffer *chunk) {
   const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(src)) ^ (uint64_t(size) << 40);
-  return g_fetch_copies[(key * 0x9E3779B97F4A7C15ull) >> (64 - kFetchCopyBits)];
+  FetchCopySet &set = g_fetch_copies[((key * 0x9E3779B97F4A7C15ull) >> 54) & (kFetchCopySets - 1)];
+  int empty = -1;
+  for (u32 w = 0; w < kFetchCopyWays; ++w) {
+    FetchCopy &e = set.ways[w];
+    if (e.src == src && e.size == size && e.buffer == chunk)
+      return e;
+    if (!e.src && empty < 0)
+      empty = int(w);
+  }
+  const u32 pick = empty >= 0 ? u32(empty) : (set.next++ & (kFetchCopyWays - 1));
+  return set.ways[pick];
 }
 
 // Streams queued in g_stream_fills since the last flush. The fills all read
@@ -7670,7 +7685,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
       const Copy &c = copies[i];
       if (c.size && !c.exported && !(c.index == up_fetch_index && call.up_vertices)) {
         // banjo-nx (2026-10-23, batch 6): or kept from an earlier flush of the frame (FetchCopyHeld).
-        FetchCopy &known = FetchCopyFor(c.src, c.size);
+        FetchCopy &known = FetchCopyFor(c.src, c.size, chunk);
         reused[i] = FetchCopyHeld(known, c.src, c.size, chunk);
         reused_offset[i] = known.offset;
       }
@@ -7701,7 +7716,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
       if (c.index == up_fetch_index && call.up_vertices) {
         std::memcpy(dst, c.src, c.size);
       } else if (shared) {
-        FetchCopy &known = FetchCopyFor(c.src, c.size);
+        FetchCopy &known = FetchCopyFor(c.src, c.size, alloc.ref.ref);
         if (FetchCopyHeld(known, c.src, c.size, alloc.ref.ref)) {
           at = known.offset;
         } else {

@@ -99,7 +99,7 @@ void FreeHeader(u32 va) {
 // Resource data: XMemAlloc's physical path for its attributes (0x822346A8:
 // the alignment from bits 24-27, the protection from bits 28-29), then
 // XPhysicalAlloc (0x826F1FB8), which asks the kernel. 0 on failure.
-constexpr u32 kGameNoLargePagesVa = 0x83EDCF80;  // fc3-nx: sub_82342460 (XMemAlloc)
+constexpr u32 kGameNoLargePagesVa = 0x83EED280;  // fc3-nx TU5: sub_82342688 (XMemAlloc)
 
 u32 AllocPhysical(u32 size, u32 attributes) {
   static constexpr u32 kAlignment[16] = {4,    4,    4,     8,     16,    32,     64,     128,
@@ -124,7 +124,7 @@ void FreePhysical(u32 va) {
 
 // The GPU format table (word_82005200): per D3D format low 6 bits, bits per
 // pixel in the low byte, flags in the high one.
-constexpr u32 kFormatTable = 0x8216F588;  // fc3-nx: sub_83672A48 (XGSetSurfaceHeader)
+constexpr u32 kFormatTable = 0x821708D8;  // fc3-nx TU5: sub_83672A48 (XGSetSurfaceHeader)
 
 u16 FormatTableEntry(u32 format) {
   const auto *table = GuestPtr<const be_u16>(kFormatTable);
@@ -136,7 +136,7 @@ u32 FormatBitsPerPixel(u32 format) {
 }
 
 // The word at 0x82E108A0: set while a depth surface owns the HiZ memory.
-constexpr u32 kHiZOwnerVa = 0x83FB1EB0;  // fc3-nx: sub_83672F90 / sub_83670770
+constexpr u32 kHiZOwnerVa = 0x83FC2A20;  // fc3-nx TU5: sub_83672F90 / sub_83670770
 
 u32 LoadU32(u32 va) {
   const auto *p = GuestPtr<const be_u32>(va);

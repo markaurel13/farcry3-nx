@@ -138,7 +138,7 @@ constexpr u32 kDeviceOffsetsMinusOne[] = {21968, 21972, 15340};  // fc3-nx: 2153
 constexpr u32 kDeviceTypeNoHardware = 2;
 // Copied from the global qword at 0x83E2F858 into every device.
 constexpr u32 kDeviceOffsetGlobalQword = 11008;
-constexpr u32 kGlobalQwordVa = 0x83E2F858;  // fc3-nx: sub_8368E680
+constexpr u32 kGlobalQwordVa = 0x83E3FAF8;  // fc3-nx TU5: sub_8368E680
 // Hardware-path fields: two critical sections, QueryPerformanceFrequency and
 // its reciprocal as floats, and 41 words set to -1.
 constexpr u32 kDeviceOffsetCriticalSection0 = 15348;  // fc3-nx: 14920->15348
@@ -1150,7 +1150,7 @@ void D3DDevice_InsertCallback_hook(u32 device, u32 /*type*/, u32 callback, u32 c
 
 constexpr u32 kDeviceOffsetReferenceCount = 0x3C;
 constexpr u32 kDeviceOffsetOwnerThread = 0x2B08;  // fc3-nx: 11016 in sub_83673860 / sub_836738A0
-constexpr u32 kDeviceCapsVa = 0x8216FB20;  // fc3-nx: sub_8367E308 (D3DDevice_GetDeviceCaps)
+constexpr u32 kDeviceCapsVa = 0x82170E70;  // fc3-nx TU5: sub_8367E308 (D3DDevice_GetDeviceCaps)
 constexpr u32 kDeviceCapsSize = 0x130;
 // katamari-nx: XDK 2.0.5632 has no D3D_IsFusion and no such word (N&B's 0x82DC67D4); 0 = not a Fusion GPU.
 constexpr u32 kFusionVa = 0;      // non-zero on a Fusion GPU

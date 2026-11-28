@@ -407,6 +407,7 @@ int32_t RenderHeightHandheld();
 int32_t RenderHeightDocked();
 int32_t DisplayHeightDocked();
 int UpscaleFilter();
+float FsrSharpness();
 bool HostMipsOn();  // banjo_renut_host_mips (read at start)
 void CountUiUpscale(bool scaled);
 // A UI depth target filled (true), or a draw that kept a depth target smaller than its colour target (false).

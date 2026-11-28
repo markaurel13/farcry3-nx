@@ -459,6 +459,12 @@ namespace plume {
         // submission before it begins it again, as Vulkan requires).
         std::vector<std::pair<DkMemBlock, uint32_t>> memory;
         size_t memoryUsed = 0;
+        // banjo-nx (2026-11-21, Deko3DOptions::cachedCommands): CPU-cached command memory blocks.
+        std::vector<std::pair<DkMemBlock, uint32_t>> memoryCached;
+        size_t memoryCachedUsed = 0;
+        bool cachedList = false;
+        uint8_t *cachedChunk = nullptr;
+        std::vector<std::pair<uint8_t *, uint8_t *>> cachedWritten;
         // Transient data (compute push constants): a linear area per list, reset at begin().
         std::vector<std::pair<DkMemBlock, uint32_t>> transient;
         size_t transientBlock = 0;

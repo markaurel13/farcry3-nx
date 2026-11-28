@@ -23,7 +23,8 @@ STAGES = {'vs': ('vert', 0), 'gs': ('geom', 3), 'ps': ('frag', 4), 'cs': ('comp'
 
 def main():
     ap = argparse.ArgumentParser()
-    for k in ('dxc', 'spirv-cross', 'uam', 'profile', 'stem', 'src', 'out'):
+    ap.add_argument('--dxc', nargs='+', required=True)
+    for k in ('spirv-cross', 'uam', 'profile', 'stem', 'src', 'out'):
         ap.add_argument('--' + k, required=True)
     a = ap.parse_args()
     kind = a.profile[:2]
@@ -34,7 +35,7 @@ def main():
         spv = os.path.join(tmp, a.stem + '.spv')
         vk = os.path.join(tmp, a.stem + '.vk.glsl')
         dksh = os.path.join(tmp, a.stem + '.dksh')
-        r = subprocess.run([a.dxc, '-T', a.profile, '-E', 'main', '-HV', '2021', '-all-resources-bound',
+        r = subprocess.run(a.dxc + ['-T', a.profile, '-E', 'main', '-HV', '2021', '-all-resources-bound',
                             '-Wno-ignored-attributes', '-spirv', '-fvk-use-dx-layout', '-DBANJO_DEKO3D', a.src, '-Fo', spv],
                            capture_output=True, text=True)
         if r.returncode != 0:

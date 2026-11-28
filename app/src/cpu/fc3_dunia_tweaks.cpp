@@ -54,12 +54,36 @@ REXCVAR_DEFINE_INT32(fc3_dunia_shadow_spots, -1, "FC3/Dunia", "Override SpotsCas
 REXCVAR_DEFINE_INT32(fc3_dunia_shadow_pcss, -1, "FC3/Dunia", "Override EnablePCSS (0/1, -1 = default)");
 REXCVAR_DEFINE_INT32(fc3_dunia_shadow_static, -1, "FC3/Dunia", "Override EnableStaticShadow (0/1, -1 = default)");
 
+// Environment (CRenderEnvironmentConfig @ cfg + 580)
+REXCVAR_DEFINE_INT32(fc3_dunia_hq_particles, -1, "FC3/Dunia", "Override HighQualityParticles (0/1, -1 = default)");
+
+// Texture (CRenderTextureConfig @ cfg + 976)
+REXCVAR_DEFINE_INT32(fc3_dunia_pom, -1, "FC3/Dunia", "Override UseParallaxOcclusionMapping (0/1, -1 = default)");
+
+// Water (CRenderWaterConfig @ cfg + 1072)
+REXCVAR_DEFINE_INT32(fc3_dunia_water_refl_quality, -1, "FC3/Dunia", "Override WaterReflectionQuality (-1 = default)");
+REXCVAR_DEFINE_INT32(fc3_dunia_water_no_splines, -1, "FC3/Dunia", "Override DisableSplinesInReflection (0/1, -1 = default)");
+REXCVAR_DEFINE_INT32(fc3_dunia_water_refraction, -1, "FC3/Dunia", "Override WaterRefraction (0/1, -1 = default)");
+
+// Vegetation (CRenderVegetationConfig @ cfg + 1168)
+REXCVAR_DEFINE_INT32(fc3_dunia_tree_csm_exclude, -1, "FC3/Dunia", "Override RealTreeCsmExcludeMask (-1 = default)");
+REXCVAR_DEFINE_INT32(fc3_dunia_cluster_csm_exclude, -1, "FC3/Dunia", "Override ClusterCsmExcludeMask (-1 = default)");
+REXCVAR_DEFINE_INT32(fc3_dunia_pixel_leaf_normals, -1, "FC3/Dunia", "Override UsePixelLeafNormals (0/1, -1 = default)");
+
+// Terrain (CRenderTerrainConfig @ cfg + 1224)
+REXCVAR_DEFINE_DOUBLE(fc3_dunia_terrain_lod_scale, -1.0, "FC3/Dunia", "Override TerrainLodScale (<0 = default)");
+
 namespace fc3::dunia_tweaks {
 namespace {
 
 constexpr uint32_t kRenderConfigPtrVa = 0x83F8136Cu;
 constexpr uint32_t kOffQuality = 436u;
+constexpr uint32_t kOffEnvironment = 580u;
 constexpr uint32_t kOffPostFx = 832u;
+constexpr uint32_t kOffTexture = 976u;
+constexpr uint32_t kOffWater = 1072u;
+constexpr uint32_t kOffVegetation = 1168u;
+constexpr uint32_t kOffTerrain = 1224u;
 constexpr uint32_t kOffGeometry = 1280u;
 constexpr uint32_t kOffShadow = 1604u;
 
@@ -107,29 +131,37 @@ void ApplyFloat(uint8_t* base, uint32_t va, double override_val) {
 
 std::string FormatSnapshot(const uint8_t* base, uint32_t cfg) {
   const uint32_t q = cfg + kOffQuality;
+  const uint32_t e = cfg + kOffEnvironment;
   const uint32_t p = cfg + kOffPostFx;
+  const uint32_t tx = cfg + kOffTexture;
+  const uint32_t w = cfg + kOffWater;
+  const uint32_t v = cfg + kOffVegetation;
+  const uint32_t tr = cfg + kOffTerrain;
   const uint32_t g = cfg + kOffGeometry;
   const uint32_t s = cfg + kOffShadow;
 
   return fmt::format(
       "cfg=0x{:08X} | "
-      "Q[pfx={} tex={} water={} depth={} veg={} terr={} geom={} amb={} damb={} shad={} hdr=0x{:08X} fp32=0x{:08X} rhdr=0x{:08X} pp=0x{:08X}] | "
-      "PFX[lvl={} gdof=0x{:08X} cdof=0x{:08X} hfdof=0x{:08X} mb=0x{:08X} cloud=0x{:08X} dds=0x{:08X} pbuf=0x{:08X} fxaa={} ssao={} ssaod={:.2f}] | "
-      "LOD[trees={:.3f} clus={:.3f} clusmul=0x{:08X} lod={:.3f} kill={:.3f} det={:.3f} tshad={:.3f} leafd={:.2f} cshad={:.3f} fsss=0x{:08X}] | "
-      "SHAD[csm={} soft=0x{:08X} b16=0x{:08X} spots=0x{:08X} pcss=0x{:08X} static=0x{:08X}]",
+      "ENV[hqp={}] TEX[flt={} pom={}] WAT[rq={} nospl={} refr={} shore={} real={}] "
+      "VEG[tcsm=0x{:X} ccsm=0x{:X} pln={} hd={}] TER[lod={:.3f} det={:.1f} blend={:.1f}] | "
+      "Q[pfx=0x{:08X} shad=0x{:08X}] | "
+      "PFX[lvl={} gdof={} cdof={} mb={} fxaa={} ssao={} ssaod={:.2f}] | "
+      "LOD[trees={:.3f} clus={:.3f} lod={:.3f} kill={:.3f} det={:.3f} leafd={:.2f} fsss={}] | "
+      "SHAD[csm={} soft={} b16={} spots={} pcss={} static={}]",
       cfg,
-      ReadU32BE(base, q + 40), ReadU32BE(base, q + 44), ReadU32BE(base, q + 52), ReadU32BE(base, q + 56),
-      ReadU32BE(base, q + 60), ReadU32BE(base, q + 64), ReadU32BE(base, q + 68), ReadU32BE(base, q + 72),
-      ReadU32BE(base, q + 76), ReadU32BE(base, q + 80), ReadU32BE(base, q + 96), ReadU32BE(base, q + 100),
-      ReadU32BE(base, q + 104), ReadU32BE(base, q + 112),
-      ReadU32BE(base, p + 16), ReadU32BE(base, p + 24), ReadU32BE(base, p + 28), ReadU32BE(base, p + 32),
-      ReadU32BE(base, p + 36), ReadU32BE(base, p + 40), ReadU32BE(base, p + 44), ReadU32BE(base, p + 48),
+      ReadU32BE(base, e + 36),
+      ReadU32BE(base, tx + 16), ReadU32BE(base, tx + 20),
+      ReadU32BE(base, w + 24), ReadU32BE(base, w + 28), ReadU32BE(base, w + 44),
+      ReadU32BE(base, w + 48), ReadU32BE(base, w + 56),
+      ReadU32BE(base, v + 16), ReadU32BE(base, v + 20), ReadU32BE(base, v + 24), ReadU32BE(base, v + 28),
+      ReadF32BE(base, tr + 16), ReadF32BE(base, tr + 20), ReadF32BE(base, tr + 24),
+      ReadU32BE(base, q + 40), ReadU32BE(base, q + 80),
+      ReadU32BE(base, p + 16), ReadU32BE(base, p + 24), ReadU32BE(base, p + 28), ReadU32BE(base, p + 36),
       ReadU32BE(base, p + 52), ReadU32BE(base, p + 56), ReadF32BE(base, p + 60),
-      ReadF32BE(base, g + 44), ReadF32BE(base, g + 64), ReadU32BE(base, g + 68), ReadF32BE(base, g + 72),
-      ReadF32BE(base, g + 76), ReadF32BE(base, g + 84), ReadF32BE(base, g + 116), ReadF32BE(base, g + 120),
-      ReadF32BE(base, g + 128), ReadU32BE(base, g + 164),
-      ReadU32BE(base, s + 56), ReadU32BE(base, s + 64), ReadU32BE(base, s + 68), ReadU32BE(base, s + 136),
-      ReadU32BE(base, s + 140), ReadU32BE(base, s + 144));
+      ReadF32BE(base, g + 44), ReadF32BE(base, g + 64), ReadF32BE(base, g + 72), ReadF32BE(base, g + 76),
+      ReadF32BE(base, g + 84), ReadF32BE(base, g + 120), ReadU32BE(base, g + 164),
+      ReadU32BE(base, s + 56), ReadU32BE(base, s + 64), ReadU32BE(base, s + 68),
+      ReadU32BE(base, s + 136), ReadU32BE(base, s + 140), ReadU32BE(base, s + 144));
 }
 
 void ApplyOverrides(uint8_t* base, uint32_t cfg) {
@@ -169,6 +201,21 @@ void ApplyOverrides(uint8_t* base, uint32_t cfg) {
   ApplyInt32(base, s + 136, REXCVAR_GET(fc3_dunia_shadow_spots));
   ApplyInt32(base, s + 140, REXCVAR_GET(fc3_dunia_shadow_pcss));
   ApplyInt32(base, s + 144, REXCVAR_GET(fc3_dunia_shadow_static));
+
+  ApplyInt32(base, cfg + kOffEnvironment + 36, REXCVAR_GET(fc3_dunia_hq_particles));
+  ApplyInt32(base, cfg + kOffTexture + 20, REXCVAR_GET(fc3_dunia_pom));
+
+  const uint32_t w = cfg + kOffWater;
+  ApplyInt32(base, w + 24, REXCVAR_GET(fc3_dunia_water_refl_quality));
+  ApplyInt32(base, w + 28, REXCVAR_GET(fc3_dunia_water_no_splines));
+  ApplyInt32(base, w + 44, REXCVAR_GET(fc3_dunia_water_refraction));
+
+  const uint32_t v = cfg + kOffVegetation;
+  ApplyInt32(base, v + 16, REXCVAR_GET(fc3_dunia_tree_csm_exclude));
+  ApplyInt32(base, v + 20, REXCVAR_GET(fc3_dunia_cluster_csm_exclude));
+  ApplyInt32(base, v + 24, REXCVAR_GET(fc3_dunia_pixel_leaf_normals));
+
+  ApplyFloat(base, cfg + kOffTerrain + 16, REXCVAR_GET(fc3_dunia_terrain_lod_scale));
 }
 
 }  // namespace

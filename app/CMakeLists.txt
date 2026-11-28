@@ -31,7 +31,7 @@ option(BANJO_SWITCH_RENUT_DEBUG_INFO "Switch: -g for Renut's renderer and plume 
 # banjo-nx (2026-11-20): the renderer's diagnostic censuses (blur_renut_diag_stage_census, blur_renut_diag_batch_census)
 # compiled in. OFF (the Switch's default): their checks are constant false and every census block compiles away; the
 # keys do nothing. In Showdown Town the checks with the keys off cost N&B's render thread ~0.1 us a draw.
-option(BANJO_SWITCH_DIAG_CENSUS "Switch: compile in the renderer's diagnostic censuses" OFF)
+option(BANJO_SWITCH_DIAG_CENSUS "Switch: compile in the renderer's diagnostic censuses" ON)
 # (Set on the renderer's targets below, where they exist: a directory-wide definition recompiled the generated game
 # code, ~1,000 files, for a definition it never reads.)
 if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_EARLY_RA)

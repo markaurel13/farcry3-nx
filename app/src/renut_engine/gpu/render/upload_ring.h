@@ -41,10 +41,8 @@ struct UploadAllocation {
 
 class UploadRing {
 public:
-  // banjo-nx (2026-10-28, the heap): 16 MB (32 before). The first chunk of each ring stays for the whole session (64 MB
-  // for the two rings, the heap at 2.9 of 3.08 GB in the d4 city); a city frame fills a few MB with the constants
-  // pushed. A frame that needs more adds a chunk, which the trim below gives back.
-  static constexpr uint64_t kChunkSize = 16ull << 20;
+  // fc3-nx: 32 MB so a frame's fetch/constant uploads fit in one chunk without breaking FetchCopyHeld mid-frame.
+  static constexpr uint64_t kChunkSize = 32ull << 20;
   // kameo-nx (2026-11-04, banjo_renut_split_frame_mb): the chunk this frame is writing, so how far it has got.
   size_t CurrentChunk() const { return current_; }
   // Resets (frames of this slot) after which chunks beyond what those frames

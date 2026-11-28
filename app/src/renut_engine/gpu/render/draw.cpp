@@ -203,6 +203,20 @@ REXCVAR_DEFINE_BOOL(banjo_renut_resource_objects_verify, false, "Banjo/Debug",
                     "Debug: each object answer is checked against the memo's (same inputs) and the guest header read "
                     "now; each recorded index buffer header against the guest's; differences are counted and logged")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(deadpool_rs_key_words, true, "Banjo/Enhancements",
+                    "deadpool-nx (port 316): FastRenderState masks unused bits and compares bools per-shader BoolSpecMask")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+inline bool RsKeyWordsOn() {
+  static const bool on = REXCVAR_GET(deadpool_rs_key_words);
+  return on;
+}
+REXCVAR_DEFINE_BOOL(deadpool_rs_id_4way, true, "Banjo/Enhancements",
+                    "deadpool-nx (port 316): 4-way set-associative RenderStateIdLocked table")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+inline bool RsIdWaysOn() {
+  static const bool on = REXCVAR_GET(deadpool_rs_id_4way);
+  return on;
+}
 // banjo-nx (2026-10-27, the user's shadow-caster culling, step 0): what the depth-only passes are, for choosing what
 // to cull (ShadowCensusNote).
 REXCVAR_DEFINE_INT32(banjo_renut_shadow_cull_indices, 0, "Banjo/Enhancements",
@@ -1105,7 +1119,7 @@ struct FetchCopy {
   uint64_t checked_serial = 0;
   const u8 *host = nullptr;
 };
-constexpr u32 kFetchCopyBits = 10;  // banjo-nx (2026-10-23): 1,024 (256 before: the city's skinned draws conflicted)
+constexpr u32 kFetchCopyBits = 12;  // fc3-nx: 4,096 entries (was 1,024) to avoid direct-mapped evictions
 FetchCopy g_fetch_copies[1u << kFetchCopyBits];
 uint64_t g_fetch_copy_generation = 1;
 
@@ -10782,6 +10796,8 @@ struct FastState {
   bool rs_valid = false;
   u32 rs[20] = {};
   uint64_t rs_epoch = 1;
+  u32 rs_masked_bools[8] = {};
+  bool rs_bool_spec = false;
   // banjo-nx (2026-10-27, render thread night, A/B 36): the fetch data the draw before bound (UploadVertexFetchData's
   // copies in the upload chunk, its slots and address in the shared constants), kept for a draw with the same vertex
   // shader, fetch constants and fetch slots in the same chunk, kick and command list: the same words, nothing to do.
@@ -10804,6 +10820,50 @@ struct RenderStateIdEntry {
 RenderStateIdEntry g_rs_ids[256];
 uint64_t g_rs_next_id = 1;
 uint64_t g_rs_id_hits = 0, g_rs_id_new = 0;  // the 10 s line's
+constexpr u32 kRsIdSets = 1024, kRsIdWays = 4;
+struct alignas(64) RenderStateIdWay {
+  uint64_t tag = 0;
+  uint64_t id = 0;
+  u32 rs[20] = {};
+  u32 targets[8] = {};
+};
+struct RenderStateIdSet {
+  RenderStateIdWay way[kRsIdWays];
+  u8 mru = 0, next = 0;
+};
+RenderStateIdSet *g_rs_id_sets = nullptr;
+uint64_t RenderStateIdWaysLocked(const u32 rs[20], const u32 sig[8], u32 set, uint64_t tag) {
+  if (!g_rs_id_sets) [[unlikely]]
+    g_rs_id_sets = new RenderStateIdSet[kRsIdSets];
+  RenderStateIdSet &s = g_rs_id_sets[set & (kRsIdSets - 1)];
+  for (u32 w = 0; w < kRsIdWays; ++w) {
+    const u32 i = (s.mru + w) & (kRsIdWays - 1);
+    const RenderStateIdWay &e = s.way[i];
+    if (e.id && e.tag == tag && SameBytes<sizeof(e.rs)>(e.rs, rs) && SameBytes<sizeof(e.targets)>(e.targets, sig)) {
+      s.mru = u8(i);
+      ++g_rs_id_hits;
+      return e.id;
+    }
+  }
+  u32 victim = s.next;
+  for (u32 w = 0; w < kRsIdWays; ++w) {
+    if (!s.way[w].id) {
+      victim = w;
+      break;
+    }
+  }
+  if (s.way[victim].id && victim == s.mru)
+    victim = (victim + 1) & (kRsIdWays - 1);
+  s.next = u8((victim + 1) & (kRsIdWays - 1));
+  s.mru = u8(victim);
+  RenderStateIdWay &e = s.way[victim];
+  ++g_rs_id_new;
+  e.tag = tag;
+  std::memcpy(e.rs, rs, sizeof(e.rs));
+  std::memcpy(e.targets, sig, sizeof(e.targets));
+  e.id = ++g_rs_next_id;
+  return e.id;
+}
 uint64_t RenderStateIdLocked(const u32 rs[20], const Targets &t) {
   u32 sig[8] = {};
   sig[0] = t.color_count | (t.depth || t.depth_dropped ? 0x100u : 0u);
@@ -10817,6 +10877,8 @@ uint64_t RenderStateIdLocked(const u32 rs[20], const Targets &t) {
     h = (h ^ rs[i]) * 0xFF51AFD7ED558CCDull;
   for (u32 i = 0; i < 7; ++i)
     h = (h ^ sig[i]) * 0xC4CEB9FE1A85EC53ull;
+  if (RsIdWaysOn())
+    return RenderStateIdWaysLocked(rs, sig, u32(h >> 54), h);
   RenderStateIdEntry &e = g_rs_ids[u32(h >> 56)];
   if (e.id && SameBytes<sizeof(e.rs)>(e.rs, rs) && SameBytes<sizeof(sig)>(e.targets, sig)) {
     ++g_rs_id_hits;
@@ -10887,12 +10949,21 @@ inline void FastRenderState(const d3d::Device &dev, const u32 *booleans, u32 out
   out[1] = cp.BlendControl1;
   out[2] = cp.BlendControl2;
   out[3] = cp.BlendControl3;
-  out[4] = u32(dev.m_ValuesPacket.ColorMask);
-  out[5] = u32(cp.DepthControl);
-  out[6] = u32(dev.m_ValuesPacket.StencilRefMask);
-  out[7] = u32(dev.m_ValuesPacket.StencilRefMaskBF);
-  out[8] = u32(cp.ModeControl);
-  out[9] = u32(cp.ColorControl);
+  if (RsKeyWordsOn()) {
+    out[4] = u32(dev.m_ValuesPacket.ColorMask) & 0xFFFFu;
+    out[5] = u32(cp.DepthControl);
+    out[6] = u32(dev.m_ValuesPacket.StencilRefMask) & 0xFFFFFFu;
+    out[7] = u32(dev.m_ValuesPacket.StencilRefMaskBF) & 0xFFFFFFu;
+    out[8] = u32(cp.ModeControl) & 0x7u;
+    out[9] = u32(cp.ColorControl) & 0x10u;
+  } else {
+    out[4] = u32(dev.m_ValuesPacket.ColorMask);
+    out[5] = u32(cp.DepthControl);
+    out[6] = u32(dev.m_ValuesPacket.StencilRefMask);
+    out[7] = u32(dev.m_ValuesPacket.StencilRefMaskBF);
+    out[8] = u32(cp.ModeControl);
+    out[9] = u32(cp.ColorControl);
+  }
   std::memcpy(out + 10, booleans, 8 * sizeof(u32));
   out[18] = out[19] = 0;
 }
@@ -11963,25 +12034,61 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // cache (FastPipeline) by the render state's epoch and the rest of the key's inputs; else made and looked up.
   const int ab_off = ab;
   bool rs_new = targets_changed;  // the key reads the targets' formats and samples
+  const bool rs_key_words = RsKeyWordsOn();
+  const bool rs_was_valid = f.rs_valid;
   if ((fields & (kFieldBools | kFieldDest | kFieldViewPackets)) || !f.rs_valid) {
     u32 rs[20];
     if (pk)
       std::memcpy(rs, pk->rs, sizeof(rs));  // banjo-nx (2026-10-28, host packets): the same state's words
     else
       FastRenderState(dev, sc.booleans, rs);
-    if (!f.rs_valid || !SameBytes<80>(rs, f.rs)) {
+    if (!rs_key_words) {
+      if (!f.rs_valid || !SameBytes<80>(rs, f.rs)) {
+        std::memcpy(f.rs, rs, sizeof(rs));
+        f.rs_valid = true;
+        rs_new = true;
+      }
+    } else if (!f.rs_valid || !SameBytes<40>(rs, f.rs) || !SameBytes<8>(rs + 18, f.rs + 18)) {
       std::memcpy(f.rs, rs, sizeof(rs));
-      f.rs_valid = true;
+      rs_new = true;
+    } else if (!SameBytes<32>(rs + 10, f.rs + 10)) {
+      std::memcpy(f.rs + 10, rs + 10, 32);
+    }
+  }
+  const bool bool_spec = rs_key_words && banjo::renut_gpu::BoolSpecOn();
+  if (rs_key_words && (!rs_was_valid || rs_new || entries_changed || depth_only != f.depth_only ||
+                       (fields & kFieldBools) || bool_spec != f.rs_bool_spec)) {
+    u32 masked[8] = {};
+    if (bool_spec) {
+      const u32 *vm = BoolSpecMask(vs);
+      const u32 *pm = ps ? BoolSpecMask(ps) : nullptr;
+      for (u32 w = 0; w < 8; ++w)
+        masked[w] = f.rs[10 + w] & (vm[w] | (pm ? pm[w] : 0u));
+    }
+    if (!rs_was_valid || bool_spec != f.rs_bool_spec || !SameBytes<32>(masked, f.rs_masked_bools)) {
+      std::memcpy(f.rs_masked_bools, masked, sizeof(masked));
+      f.rs_bool_spec = bool_spec;
       rs_new = true;
     }
   }
-  // banjo-nx (2026-10-27): the content's number (A/B 28: a new number at every change, as before).
-  // banjo-nx (2026-10-28, host packets): the packet's number for the same words and targets (a number is never given to
-  // two contents, so one the table has given this content again since still names it alone).
-  if (rs_new)
-    f.rs_epoch = ab_off == 28                                     ? g_rs_next_id++ + (uint64_t(1) << 62)
-                 : pk_targets && SameBytes<80>(f.rs, pk->rs) ? pk->rs_epoch
-                                                                  : RenderStateIdLocked(f.rs, targets);
+  if (rs_key_words)
+    f.rs_valid = true;
+  if (rs_new) {
+    if (!rs_key_words) {
+      f.rs_epoch = ab_off == 28                                     ? g_rs_next_id++ + (uint64_t(1) << 62)
+                   : pk_targets && SameBytes<80>(f.rs, pk->rs) ? pk->rs_epoch
+                                                                    : RenderStateIdLocked(f.rs, targets);
+    } else {
+      u32 key_rs[20];
+      std::memcpy(key_rs, f.rs, sizeof(key_rs));
+      if (!targets.depth && !targets.depth_dropped)
+        key_rs[5] = key_rs[6] = key_rs[7] = 0;
+      std::memcpy(key_rs + 10, f.rs_masked_bools, 32);
+      f.rs_epoch = ab_off == 28                                     ? g_rs_next_id++ + (uint64_t(1) << 62)
+                   : pk_targets && SameBytes<80>(f.rs, pk->rs) ? pk->rs_epoch
+                                                                    : RenderStateIdLocked(key_rs, targets);
+    }
+  }
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
   const u32 misc = call.primitive | u32(geometry.per_instance) << 8 | alpha_test_func << 9 | u32(ab_off) << 16;
   const ShaderCacheEntry *const ps_entry = ps ? ps->entry : nullptr;

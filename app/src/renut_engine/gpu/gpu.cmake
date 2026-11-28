@@ -220,10 +220,12 @@ function(renut_xenos_shader_cache TARGET)
                 COMMAND ${CMAKE_COMMAND} -E env BANJO_HLSL_DUMP_ONLY=1 "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}"
                         "${RENUT_GPU_GEN_DIR}/early_alpha_pass1.cpp" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
                         "${early_alpha_dir}"
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py" "${early_alpha_dir}")
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py" "${early_alpha_dir}"
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/../tools/fc3_shader_overrides.py" "${early_alpha_dir}")
             set(early_alpha_env ${CMAKE_COMMAND} -E env "BANJO_HLSL_OVERRIDE=${early_alpha_dir}")
             set(early_alpha_depends "${CMAKE_SOURCE_DIR}/../tools/renut_early_alpha.py"
-                                    "${CMAKE_SOURCE_DIR}/../tools/early_alpha.py")
+                                    "${CMAKE_SOURCE_DIR}/../tools/early_alpha.py"
+                                    "${CMAKE_SOURCE_DIR}/../tools/fc3_shader_overrides.py")
         else()
             set(early_alpha_commands)
             set(early_alpha_env)

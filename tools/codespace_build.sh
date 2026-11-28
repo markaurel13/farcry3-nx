@@ -221,6 +221,7 @@ PY
 
   mkdir -p out/deko3d_shaders/spirv
   export BANJO_DEKO3D_SPIRV_DIR="$ROOT/out/deko3d_shaders/spirv"
+  rm -f app/out/pc/CMakeFiles/*/cmake_pch.hxx.pch app/out/switch/CMakeFiles/*/cmake_pch.hxx.pch
   cmake --build app/out/pc --target renut -j"$JOBS"
 
   # 4. Deko3D host tools & Switch shaders

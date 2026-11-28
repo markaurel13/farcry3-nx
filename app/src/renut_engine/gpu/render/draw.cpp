@@ -7727,6 +7727,14 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
           else
             ++g_fetch_miss_kick;
           g_copy_fills.push_back({c.src, dst, c.size});
+          if (::renut::gpu::census::On() && c.size > 65536u) {
+            static uint32_t s_big_fetch_logs = 0;
+            if (s_big_fetch_logs < 16u) {
+              ++s_big_fetch_logs;
+              RGPU_INFO("[bigfetch] idx={} src={} size={} indexed={} count={} base={} start={}", c.index,
+                        fmt::ptr(c.src), c.size, call.indexed, call.count, call.base_vertex, call.start_vertex);
+            }
+          }
           known = {c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at, g_flush_serial + 1, UploadRing::Resets(),
                    0, dst};
         }

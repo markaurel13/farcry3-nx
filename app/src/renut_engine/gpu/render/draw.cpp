@@ -1128,6 +1128,33 @@ struct FetchCopySet {
 FetchCopySet g_fetch_copies[kFetchCopySets];
 uint64_t g_fetch_copy_generation = 1;
 
+// fc3-nx: small MRU of >=4KB fetch copies queued in the current kick so shrinking
+// ring-buffer tail fetches (same end address, advancing start) reuse the same
+// queued upload slice instead of re-copying ~100 KB per draw.
+struct FetchCover {
+  const u8 *src = nullptr;
+  u32 size = 0;
+  uint64_t generation = 0;
+  const plume::RenderBuffer *buffer = nullptr;
+  u32 offset = 0;
+};
+constexpr u32 kFetchCoverCount = 16;
+FetchCover g_fetch_covers[kFetchCoverCount];
+u32 g_fetch_cover_next = 0;
+
+bool FindFetchCover(const u8 *src, u32 size, const plume::RenderBuffer *chunk, u32 &out_offset) {
+  if (!src || !size || !chunk)
+    return false;
+  for (const FetchCover &cov : g_fetch_covers) {
+    if (cov.generation == g_fetch_copy_generation && cov.buffer == chunk && cov.src <= src &&
+        size_t(src - cov.src) + size <= cov.size && ((src - cov.src) & 3) == 0) {
+      out_offset = cov.offset + u32(src - cov.src);
+      return true;
+    }
+  }
+  return false;
+}
+
 FetchCopy &FetchCopyFor(const u8 *src, u32 size, const plume::RenderBuffer *chunk) {
   const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(src)) ^ (uint64_t(size) << 40);
   FetchCopySet &set = g_fetch_copies[((key * 0x9E3779B97F4A7C15ull) >> 54) & (kFetchCopySets - 1)];
@@ -7687,7 +7714,11 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
         // banjo-nx (2026-10-23, batch 6): or kept from an earlier flush of the frame (FetchCopyHeld).
         FetchCopy &known = FetchCopyFor(c.src, c.size, chunk);
         reused[i] = FetchCopyHeld(known, c.src, c.size, chunk);
-        reused_offset[i] = known.offset;
+        if (reused[i]) {
+          reused_offset[i] = known.offset;
+        } else if (FindFetchCover(c.src, c.size, chunk, reused_offset[i])) {
+          reused[i] = true;
+        }
       }
       if (!reused[i])
         needed += (c.size + 15u) & ~15u;
@@ -7719,6 +7750,8 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
         FetchCopy &known = FetchCopyFor(c.src, c.size, alloc.ref.ref);
         if (FetchCopyHeld(known, c.src, c.size, alloc.ref.ref)) {
           at = known.offset;
+        } else if (FindFetchCover(c.src, c.size, alloc.ref.ref, at)) {
+          // Sub-range of an earlier >=4KB copy queued in this kick/chunk.
         } else {
           if (known.src != c.src || known.size != c.size)
             ++g_fetch_miss_key;
@@ -7727,16 +7760,12 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
           else
             ++g_fetch_miss_kick;
           g_copy_fills.push_back({c.src, dst, c.size});
-          if (::renut::gpu::census::On() && c.size > 65536u) {
-            static uint32_t s_big_fetch_logs = 0;
-            if (s_big_fetch_logs < 16u) {
-              ++s_big_fetch_logs;
-              RGPU_INFO("[bigfetch] idx={} src={} size={} indexed={} count={} base={} start={}", c.index,
-                        fmt::ptr(c.src), c.size, call.indexed, call.count, call.base_vertex, call.start_vertex);
-            }
-          }
           known = {c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at, g_flush_serial + 1, UploadRing::Resets(),
                    0, dst};
+          if (c.size >= 4096u) {
+            g_fetch_covers[g_fetch_cover_next++ & (kFetchCoverCount - 1)] = {
+                c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at};
+          }
         }
       } else {
         g_copy_fills.push_back({c.src, dst, c.size});

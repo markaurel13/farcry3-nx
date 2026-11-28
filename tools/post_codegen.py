@@ -302,7 +302,8 @@ def keep_unchanged_times(gen):
     inputs = [os.path.join(os.path.dirname(gen), 'renut_config.toml'), os.path.join(os.path.dirname(gen), 'assets',
               'default.xex'), os.path.join(os.path.dirname(gen), 'config', 'renut_funcs.toml'),
               os.path.join(os.path.dirname(gen), 'config', 'renut_hooks.toml'),
-              os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out', 'win-amd64', 'rexglue.exe')]
+              os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out', 'win-amd64', 'rexglue.exe'),
+              os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out', 'linux-amd64', 'rexglue')]
     floor = max([os.stat(p).st_mtime_ns for p in inputs if os.path.isfile(p)] or [0])
     paths = []
     for folder in (gen, os.path.join(gen, 'hot')):

@@ -297,7 +297,13 @@ PY
       --out "app/out/renut_switch/$DKSH_NAME" --jobs "$JOBS"
   fi
 
+  NEED_HOST_SHADERS=0
   if [ "$FORCE_SHADERS" = "1" ] || [ ! -f app/out/renut_switch/host_shaders/target_readback_cs.deko3d.h ]; then
+    NEED_HOST_SHADERS=1
+  elif find app/src/renut_engine/gpu/shaders/host -maxdepth 1 -name '*.hlsl' -newer app/out/renut_switch/host_shaders/target_readback_cs.deko3d.h -print -quit 2>/dev/null | grep -q .; then
+    NEED_HOST_SHADERS=1
+  fi
+  if [ "$NEED_HOST_SHADERS" = "1" ]; then
     mkdir -p app/out/renut_switch/host_shaders
     cp app/out/pc/renut_gpu/host_shaders/*.spirv.h app/out/renut_switch/host_shaders/
     LD_LIBRARY_PATH="$ROOT/app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/x64" \

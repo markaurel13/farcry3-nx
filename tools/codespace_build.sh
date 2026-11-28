@@ -156,7 +156,7 @@ if [ "$SWITCH_ONLY" = "0" ]; then
     cmake --build app/out/pc --target rexglue -j"$JOBS"
     (cd app && "$ROOT/sdk/out/linux-amd64/rexglue" codegen "$ROOT/app/renut_manifest.toml" --ignore-stamp)
     REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
-  elif [ ! -f app/generated/post_codegen_times.json ] || [ app/generated/codegen.stamp -nt app/generated/post_codegen_times.json ]; then
+  elif [ ! -f app/generated/codegen.times.json ] || [ app/generated/codegen.stamp -nt app/generated/codegen.times.json ]; then
     REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
   fi
 

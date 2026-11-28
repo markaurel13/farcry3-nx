@@ -42,6 +42,12 @@ enum Stage : uint32_t {
   kReplay,         // command_buffers.cpp Replay (depth == 0)
   kPresent,        // device.cpp QueueFrame Present
   kFlushTex,       // textures.cpp FlushTextureFillsLocked
+  kPrepGeo,        // PrepareGeometry
+  kDescribeFetch,  // DescribeBoundFetches
+  kUploadFetch,    // UploadVertexFetchData
+  kPipelineSetup,  // FastRenderState + SpecKeep + FastPipeline
+  kGatherTargets,  // GatherTargets + HandOverBeforeDrawLocked
+  kFlushCopy,      // FlushVertexFillsLocked copy_fills loop
   kStageCount
 };
 

@@ -1306,7 +1306,8 @@ std::string Report(double seconds) {
       "FastDrawLocked", "DrawStateLocked", "FillTextures", "constants", "BindTargets", "setPipeline", "BindStreams",
       "WholeGeometryTry", "host draw", "CardsProve", "Upload", "RefreshBindingLocked", "ResolveTargetsLocked",
       "render items", "NewOp", "BeginCommandBuffer fence", "FlushFills", "KickLocked",
-      "Replay", "Present", "FlushTex"};
+      "Replay", "Present", "FlushTex", "PrepGeo", "DescribeFetch", "UploadFetch", "PipelineSetup",
+      "GatherTargets", "FlushCopy"};
 #if defined(__SWITCH__)
   const double tick_ms = 1000.0 / double(armGetSystemTickFreq());
 #else

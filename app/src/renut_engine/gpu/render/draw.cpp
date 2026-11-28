@@ -5608,6 +5608,7 @@ void TrackIndices(const IndexKey &key, u32 lo, u32 max_index) {
 }
 
 bool PrepareGeometry(const GuestDevice &device, const DrawCall &call, Geometry &g) {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kPrepGeo);
   const bool expand = call.primitive == kTriangleFan || call.primitive == kQuadList;
   static uint32_t rect_logged = 0;
   if (call.primitive == kRectangleList && !State().rectangle_list_gs && LogLimited(rect_logged, 1))
@@ -7587,6 +7588,7 @@ bool g_dump_fetch = false;
 
 UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall &call, u32 mask,
                                        SharedConstants &sc) {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kUploadFetch);
   struct Copy {
     u32 index;
     const u8 *src;
@@ -10243,21 +10245,24 @@ void FlushVertexFillsLocked() {
       g_held_pool.push_back(std::move(p));
   g_held_retired.clear();  // sasrt-nx (2026-10-21, sasrt_renut_exports_held): no fill points into them now
   ++g_queued_generation;  // banjo-nx (2026-10-19): the table emptied
-  for (const PendingCopy &c : g_copy_fills) {
-    // dishonored-nx (2026-10-30/31; port 101): the fetch data copies the same way: the readable part, the rest zeros.
-    const size_t readable = GuestReadablePrefix(c.src, c.size);
-    if (readable)
-      std::memcpy(c.dst, c.src, readable);
-    if (readable < c.size) [[unlikely]]
-      std::memset(c.dst + readable, 0, c.size - readable);
-    g_fetch_fill_bytes += c.size;  // banjo-nx (2026-10-27): the 10 s line's
-    ++g_fetch_fill_count;
-    if (c.size > g_fetch_fill_max)
-      g_fetch_fill_max = c.size;
-    if (c.size > 65536u)
-      g_fetch_fill_large_bytes += c.size;
+  if (!g_copy_fills.empty()) {
+    ::renut::gpu::census::Scope copy_scope(::renut::gpu::census::kFlushCopy);
+    for (const PendingCopy &c : g_copy_fills) {
+      // dishonored-nx (2026-10-30/31; port 101): the fetch data copies the same way: the readable part, the rest zeros.
+      const size_t readable = GuestReadablePrefix(c.src, c.size);
+      if (readable)
+        std::memcpy(c.dst, c.src, readable);
+      if (readable < c.size) [[unlikely]]
+        std::memset(c.dst + readable, 0, c.size - readable);
+      g_fetch_fill_bytes += c.size;  // banjo-nx (2026-10-27): the 10 s line's
+      ++g_fetch_fill_count;
+      if (c.size > g_fetch_fill_max)
+        g_fetch_fill_max = c.size;
+      if (c.size > 65536u)
+        g_fetch_fill_large_bytes += c.size;
+    }
+    g_copy_fills.clear();
   }
-  g_copy_fills.clear();
   ++g_fetch_copy_generation;
 }
 
@@ -11597,13 +11602,16 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // The targets: the draw before's, or gathered again as DrawStateLocked gathers them (with the smaller depth target
   // left out for a draw that does not use it).
   Targets gathered;
-  if (targets_changed && pk_targets) {
-    gathered = pk->targets;  // banjo-nx (2026-10-28, host packets): the same state and surfaces, the same targets
-  } else if (targets_changed) {
-    if (!GatherTargets(device, gathered))
-      return FastMiss(kFastFields);
-    if (gathered.depth && gathered.color_count && gathered.depth->scale != gathered.scale)
-      DropSmallerDepth(device, gathered, vs->hash, device_ps ? device_ps->hash : 0);
+  {
+    ::renut::gpu::census::Scope targets_scope(::renut::gpu::census::kGatherTargets);
+    if (targets_changed && pk_targets) {
+      gathered = pk->targets;  // banjo-nx (2026-10-28, host packets): the same state and surfaces, the same targets
+    } else if (targets_changed) {
+      if (!GatherTargets(device, gathered))
+        return FastMiss(kFastFields);
+      if (gathered.depth && gathered.color_count && gathered.depth->scale != gathered.scale)
+        DropSmallerDepth(device, gathered, vs->hash, device_ps ? device_ps->hash : 0);
+    }
   }
   const Targets &targets = targets_changed ? gathered : f.targets;
   // sasrt-nx (2026-10-29): the EDRAM depth restore (GatherTargets does it for gathered targets) for kept ones too, when another
@@ -11612,9 +11620,12 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     if (HostSurface *color = DepthRestoreSourceLocked(targets.depth))
       RestoreDepthFromColorLocked(targets.depth, color);
   }
-  HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask),
-                           u32(device.dev().m_ValuesPacket.ColorMask) & 0xFFFFu);
+  {
+    ::renut::gpu::census::Scope targets_scope(::renut::gpu::census::kGatherTargets);
+    HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
+                             u32(device.dev().m_ValuesPacket.StencilRefMask),
+                             u32(device.dev().m_ValuesPacket.ColorMask) & 0xFFFFu);
+  }
   // banjo-nx (2026-10-28, cache-miss audit 2): the targets' write counters the draw bumps at its end (a miss there).
   for (u32 i = 0; i < targets.color_count; ++i)
     __builtin_prefetch(&targets.colors[i]->writes);
@@ -11979,8 +11990,12 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     std::memset(sc.bound_fetch[i], 0, sizeof(sc.bound_fetch[0]));
   }
   u32 bound_entries = 0;
-  const u32 fetch_mask = (vs->entry ? vs->entry->vertexFetchMemoryMask : 0) |
-                         DescribeBoundFetches(device, call, *vs, *declaration, shader_strides, sc, &bound_entries);
+  u32 fetch_mask = 0;
+  {
+    ::renut::gpu::census::Scope df_scope(::renut::gpu::census::kDescribeFetch);
+    fetch_mask = (vs->entry ? vs->entry->vertexFetchMemoryMask : 0) |
+                 DescribeBoundFetches(device, call, *vs, *declaration, shader_strides, sc, &bound_entries);
+  }
   g_draw_sc_track.bound_entries = bound_entries;
   for (u32 bits = old_entries | bound_entries; bits; bits &= bits - 1) {
     const u32 i = u32(std::countr_zero(bits));
@@ -12101,7 +12116,9 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
 
   // The pipeline key and the pipeline: the draw before's when nothing MakeKey reads changed; else from the pipeline
   // cache (FastPipeline) by the render state's epoch and the rest of the key's inputs; else made and looked up.
-  const int ab_off = ab;
+  {
+    ::renut::gpu::census::Scope pipe_scope(::renut::gpu::census::kPipelineSetup);
+    const int ab_off = ab;
   bool rs_new = targets_changed;  // the key reads the targets' formats and samples
   const bool rs_key_words = RsKeyWordsOn();
   const bool rs_was_valid = f.rs_valid;
@@ -12329,6 +12346,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       f.blend_used = true;
       f.pipeline = made;
     }
+  }
   }
   plume::RenderPipeline *pipeline = f.pipeline;
   if (!pipeline)

@@ -6486,6 +6486,7 @@ uint64_t g_whole_draws = 0, g_range_draws = 0;  // the 10 s line's (WholeBuffers
 uint64_t g_base_draws = 0;  // banjo-nx (2026-10-27): of the whole draws, those drawn with their base vertex (FastDrawLocked)
 uint64_t g_fetch_fill_bytes = 0;  // banjo-nx (2026-10-27): fetch copies' bytes copied at the kicks (FlushVertexFillsLocked)
 uint64_t g_fetch_fill_count = 0, g_fetch_fill_max = 0, g_fetch_fill_large_bytes = 0;
+uint64_t g_fetch_miss_key = 0, g_fetch_miss_chunk = 0, g_fetch_miss_kick = 0;
 uint64_t g_fetch_kept_draws = 0;  // banjo-nx (2026-10-27): draws that kept the fetch data of the draw before (A/B 36)
 bool AnyPendingExports();
 u32 PendingExportSlotsMemo(u32 which, u32 address, u32 size);
@@ -7704,6 +7705,12 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
         if (FetchCopyHeld(known, c.src, c.size, alloc.ref.ref)) {
           at = known.offset;
         } else {
+          if (known.src != c.src || known.size != c.size)
+            ++g_fetch_miss_key;
+          else if (known.buffer != alloc.ref.ref)
+            ++g_fetch_miss_chunk;
+          else
+            ++g_fetch_miss_kick;
           g_copy_fills.push_back({c.src, dst, c.size});
           known = {c.src, c.size, g_fetch_copy_generation, alloc.ref.ref, at, g_flush_serial + 1, UploadRing::Resets(),
                    0, dst};
@@ -14984,7 +14991,9 @@ std::string WholeBuffersReport() {
   const double fetch_fill_mb = double(g_fetch_fill_bytes) / 1048576.0;
   const uint64_t fetch_fill_count = g_fetch_fill_count, fetch_fill_max = g_fetch_fill_max;
   const double fetch_fill_large_mb = double(g_fetch_fill_large_bytes) / 1048576.0;
+  const uint64_t fmk = g_fetch_miss_key, fmc = g_fetch_miss_chunk, fmd = g_fetch_miss_kick;
   g_fetch_fill_bytes = g_fetch_fill_count = g_fetch_fill_max = g_fetch_fill_large_bytes = 0;
+  g_fetch_miss_key = g_fetch_miss_chunk = g_fetch_miss_kick = 0;
   const uint64_t literals_resident = g_literals_resident;
   g_literals_resident = 0;
   const uint64_t fetch_kept = g_fetch_kept_draws;
@@ -15041,12 +15050,12 @@ std::string WholeBuffersReport() {
                      "copies for a new interval), {} objects made, {} of an older generation, {} other keys or none; "
                      "generation {}\n", mesh_hits, mesh_reproved, mesh_kept, mesh_stale, mesh_misses, g_mesh_gen) +
          fmt::format("whole buffers (banjo_renut_whole_buffers): {} draws from whole-buffer copies, {} from ranges "
-                     "({:.1f} % whole; {} drawn with their base vertex, A/B 30; {} draws took {} draws after them, A/B 33); fetch copies made {:.1f} MB ({} copies, max {} B, {:.1f} MB >64KB), {} draws kept the fetch data of the draw before (A/B 36); shaders' literals found still pushed {} (A/B 34); cache {:.1f} MB, whole copies made {:.1f} MB, range copies they replaced "
+                     "({:.1f} % whole; {} drawn with their base vertex, A/B 30; {} draws took {} draws after them, A/B 33); fetch copies made {:.1f} MB ({} copies, max {} B, {:.1f} MB >64KB; miss key/chunk/kick {}/{}/{}), {} draws kept the fetch data of the draw before (A/B 36); shaders' literals found still pushed {} (A/B 34); cache {:.1f} MB, whole copies made {:.1f} MB, range copies they replaced "
                      "dropped {:.1f} MB; ranges because: kind {}, stream source {}, stream in an export window {}, "
                      "stream dynamic {}, stream written lately {}, stream cache full {}, stream copy dropped {}, "
                      "index range {}, index in an export window {}, index dynamic {}, index written lately {}, index "
                      "cache full {}, index copy dropped {}, no memory {}",
-                     whole, range, 100.0 * double(whole) / double(whole + range), base_draws, merged_draws, merged_ops, fetch_fill_mb, fetch_fill_count, fetch_fill_max, fetch_fill_large_mb, fetch_kept, literals_resident,
+                     whole, range, 100.0 * double(whole) / double(whole + range), base_draws, merged_draws, merged_ops, fetch_fill_mb, fetch_fill_count, fetch_fill_max, fetch_fill_large_mb, fmk, fmc, fmd, fetch_kept, literals_resident,
                      double(g_stream_cache_bytes) / 1048576.0, made_mb, dropped_mb, w[0], w[1], w[2], w[3], w[4], w[5],
                      w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13]) +
          KindWhyReport();

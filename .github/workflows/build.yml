@@ -107,7 +107,7 @@ jobs:
             app/generated
             out/renut_image.bin
             out/renut_shader_dump
-          key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
+          key: codegen-${{ hashFiles('app/renut_manifest.toml', 'app/renut_config.toml', 'app/overrides.toml', 'app/config/**', 'assets/game_root/default.xex', 'tools/post_codegen.py', 'sdk/src/rexglue/**') }}
 
       - name: Cache translated Xenos shader_cache.cpp
         if: ${{ github.event_name != 'push' && inputs.build_switch != true }}

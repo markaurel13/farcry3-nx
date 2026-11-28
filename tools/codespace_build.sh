@@ -64,7 +64,11 @@ if [ "$SWITCH_ONLY" = "0" ]; then
     if [ ! -e app/assets/default.xex ] || ! cmp -s assets/game_root/default.xex app/assets/default.xex; then
       cp -f assets/game_root/default.xex app/assets/default.xex
     fi
-    [ -f assets/game_root/shadersobj.dat ] && [ ! -e app/assets/shadersobj.dat ] && cp assets/game_root/shadersobj.dat app/assets/shadersobj.dat
+    if [ -f assets/game_root/shadersobj.dat ]; then
+      if [ ! -e app/assets/shadersobj.dat ] || ! cmp -s assets/game_root/shadersobj.dat app/assets/shadersobj.dat; then
+        cp -f assets/game_root/shadersobj.dat app/assets/shadersobj.dat
+      fi
+    fi
   elif [ ! -f app/assets/default.xex ]; then
     if command -v gh >/dev/null 2>&1 && gh release view xex-assets >/dev/null 2>&1; then
       echo "Downloading default.xex from private release 'xex-assets'..."
@@ -111,6 +115,7 @@ if [ "$SWITCH_ONLY" = "0" ]; then
   fi
 
   export CCACHE_DIR="$ROOT/.ccache"
+  export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-pch_defines,time_macros}"
   export REXGLUE_DUMP_IMAGE="$ROOT/out/renut_image.bin"
 
   cmake -B app/out/pc -S app -G Ninja \
@@ -148,19 +153,35 @@ if [ "$SWITCH_ONLY" = "0" ]; then
       -DREXSDK_DIR="$ROOT/sdk"
   fi
 
-  if [ -f app/generated/codegen.stamp ] && ! grep -q "0x823EDED8" app/generated/renut_init.cpp 2>/dev/null; then
-    echo "overrides.toml updated; forcing rexglue codegen..."
-    rm -f app/generated/codegen.stamp app/generated/codegen.build.stamp
+  if [ -f app/generated/codegen.stamp ]; then
+    NEED_RECODEGEN=0
+    if ! grep -q "0x823EDED8" app/generated/renut_init.cpp 2>/dev/null; then
+      echo "overrides.toml updated; forcing rexglue codegen..."
+      NEED_RECODEGEN=1
+    else
+      for _cg_in in app/overrides.toml app/config/renut_crt.toml app/renut_config.toml app/renut_manifest.toml app/assets/default.xex; do
+        if [ -f "$_cg_in" ] && [ "$_cg_in" -nt app/generated/codegen.stamp ]; then
+          echo "$_cg_in is newer than codegen.stamp; forcing rexglue codegen..."
+          NEED_RECODEGEN=1
+          break
+        fi
+      done
+    fi
+    if [ "$NEED_RECODEGEN" = "1" ]; then
+      rm -f app/generated/codegen.stamp app/generated/codegen.build.stamp
+    fi
   fi
+
+  DID_CODEGEN=0
+  DID_POST_CODEGEN=0
   if [ ! -f app/generated/codegen.stamp ]; then
     cmake --build app/out/pc --target rexglue -j"$JOBS"
     (cd app && "$ROOT/sdk/out/linux-amd64/rexglue" codegen "$ROOT/app/renut_manifest.toml" --ignore-stamp)
-    REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
-  elif [ ! -f app/generated/codegen.times.json ] || [ app/generated/codegen.stamp -nt app/generated/codegen.times.json ]; then
-    REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
+    DID_CODEGEN=1
   fi
 
-  python3 - <<'PY'
+  if [ "$DID_CODEGEN" = "1" ] || [ ! -f app/generated/.tu5_tail_patched ] || [ app/generated/codegen.stamp -nt app/generated/.tu5_tail_patched ]; then
+    python3 - <<'PY'
 import glob, re
 files = sorted(glob.glob("app/generated/renut_recomp.*.cpp"))
 tu5_tail = None
@@ -216,14 +237,33 @@ for path in files:
             open(path, "w", encoding="utf-8").write(txt)
             print(f"Patched sub_83493B70 epilogue in {path}")
 PY
+    touch app/generated/.tu5_tail_patched
+  fi
 
-  python3 tools/direct_calls.py --redo
-  python3 tools/direct_calls.py --check
+  if [ "$DID_CODEGEN" = "1" ] || [ ! -f app/generated/codegen.times.json ] || [ app/generated/codegen.stamp -nt app/generated/codegen.times.json ]; then
+    REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py
+    DID_POST_CODEGEN=1
+  fi
+
+  if [ "$DID_POST_CODEGEN" = "0" ] && [ -f app/generated/codegen.times.json ]; then
+    if find app/src app/config -type f -newer app/generated/codegen.times.json -print -quit 2>/dev/null | grep -q .; then
+      python3 tools/direct_calls.py --redo
+      python3 tools/direct_calls.py --check
+    fi
+  fi
   [ -f app/generated/sources.cmake ] && touch app/generated/codegen.build.stamp
 
   mkdir -p out/deko3d_shaders/spirv
   export BANJO_DEKO3D_SPIRV_DIR="$ROOT/out/deko3d_shaders/spirv"
-  rm -f app/out/pc/CMakeFiles/*/cmake_pch.hxx.pch app/out/switch/CMakeFiles/*/cmake_pch.hxx.pch
+  if [ "$DID_POST_CODEGEN" = "1" ]; then
+    rm -f app/out/pc/CMakeFiles/*/cmake_pch.hxx.pch app/out/switch/CMakeFiles/*/cmake_pch.hxx.pch
+  else
+    for _pch in app/out/pc/CMakeFiles/*/cmake_pch.hxx.pch app/out/switch/CMakeFiles/*/cmake_pch.hxx.pch; do
+      if [ -f "$_pch" ] && [ app/generated/renut_pch.h -nt "$_pch" ]; then
+        rm -f "$_pch"
+      fi
+    done
+  fi
   cmake --build app/out/pc --target renut -j"$JOBS"
 
   # 4. Deko3D host tools & Switch shaders
@@ -292,6 +332,7 @@ chmod +x out/deko3d_tools/spirv-cross-build/spirv-cross \
          "$DXC_BIN"
 
 export CCACHE_DIR="$ROOT/.ccache-switch"
+export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-pch_defines,time_macros}"
 cmake -B app/out/switch -S app -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" \
   -DCMAKE_BUILD_TYPE=Release \

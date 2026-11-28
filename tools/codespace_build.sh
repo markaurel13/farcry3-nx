@@ -179,11 +179,13 @@ for path in files:
         block = m.group(0)
         changed = False
         # Strip any old/duplicate epilogue or tail before cleanly appending tu5_tail
-        if "loc_834B00DC:" in block and (block.count("loc_834B00DC:") > 1 or "loc_834B003C:" not in block):
+        locs_f = re.findall(r"^(loc_F[0-9A-Fa-f]+):", block, re.M)
+        if ("loc_834B00DC:" in block and (block.count("loc_834B00DC:") > 1 or "loc_834B003C:" not in block)) or len(locs_f) != len(set(locs_f)):
             block = re.sub(r"\treturn;\n(?:loc_834B00DC:|loc_834B003C:).*\n\}$", "}", block, flags=re.S)
             changed = True
         if "loc_834B003C:" not in block:
-            block = block[:-1] + "\treturn;\n" + tu5_tail
+            unique_tail = re.sub(r"\bloc_F([0-9A-Fa-f]+)\b", r"loc_F9\1", tu5_tail)
+            block = block[:-1] + "\treturn;\n" + unique_tail
             changed = True
         if changed:
             txt = txt[:m.start()] + block + txt[m.end():]

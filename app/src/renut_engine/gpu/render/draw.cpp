@@ -751,6 +751,15 @@ private:
 // with the same bytes.
 // banjo-nx (2026-10-28, cache-miss audit 2): the fields every push reads first, ahead of the 4 KB copy (they followed it:
 // a line of their own a stage, about 0.5 % of the render thread in loads in the c4 console run).
+REXCVAR_DEFINE_BOOL(deadpool_push_constants_gpu_valid, true, "Banjo/Enhancements",
+                    "deadpool-nx (exact): track registers the pushed buffer still holds (gpu_valid) separately from "
+                    "those known to match the device (valid). Exact.")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+inline bool GpuValidOn() {
+  static const bool on = REXCVAR_GET(deadpool_push_constants_gpu_valid);
+  return on;
+}
+
 struct ConstantUpload {
   UploadAllocation alloc;
   u32 valid[8] = {};  // registers written to alloc, bit i = register i
@@ -763,6 +772,8 @@ struct ConstantUpload {
   // banjo-nx (2026-10-19, banjo_deko3d_push_constants): the registers of the pushed uniform buffer that hold
   // 'literals''s literal values (cleared where a group update overwrites one).
   u32 literal_regs[8] = {};
+  u32 gpu_valid[8] = {};
+  uint64_t lit_owner_groups = 0;
   u8 bytes[256 * 16];  // their guest (big-endian) bytes
   // banjo-nx (2026-10-27, render thread night, A/B 34): per register of the pushed buffer, the shader whose literal value
   // it holds (set by its literal pushes, cleared by a group update over it), so a shader whose literal registers all
@@ -2247,13 +2258,35 @@ int g_materialise_cause = 9;
 // gets that resolve drawn now, so the texture is its own by the time the draw binds it and no answer kept from an earlier
 // draw can name the image the draw is about to write. Otherwise a depth target's image can be sampled while it is only
 // tested. The same words as FastDrawLocked's and the full path's depth writes (the raw device's: a superset of the key's).
-[[gnu::always_inline]] inline void HandOverBeforeDrawLocked(const Targets &t, u32 depth_control, u32 stencil_ref_mask) {
+REXCVAR_DEFINE_BOOL(dmc_renut_stencil_keep_readonly, true, "Banjo/Renut",
+                    "From dmc_devil-nx: a draw whose stencil test keeps every value (all operations KEEP) does not "
+                    "count as writing its depth target. Exact.")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+[[gnu::always_inline]] inline bool DmcStencilWrites(u32 depth_control, u32 stencil_ref_mask) {
+  static const bool exact = REXCVAR_GET(dmc_renut_stencil_keep_readonly);
+  const bool enabled_with_mask = (depth_control & 1) && ((stencil_ref_mask >> 16) & 0xFF) != 0;
+  if (!exact || !enabled_with_mask)
+    return enabled_with_mask;
+  return ((depth_control >> 11) & 0x1FFu) != 0u || ((depth_control & 0x80u) && ((depth_control >> 23) & 0x1FFu) != 0u);
+}
+
+REXCVAR_DEFINE_BOOL(dmc_renut_color_handover_readonly, true, "Banjo/Renut",
+                    "From dmc_devil-nx: a colour target a draw does not write (colour mask 0 for it) keeps the resolve "
+                    "left in its image instead of drawing it into its destination first. Exact.")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+inline bool DmcColorHandOverReadonlyOn() {
+  static const bool on = REXCVAR_GET(dmc_renut_color_handover_readonly);
+  return on;
+}
+
+[[gnu::always_inline]] inline void HandOverBeforeDrawLocked(const Targets &t, u32 depth_control, u32 stencil_ref_mask,
+                                                            u32 color_mask = 0xFFFFu) {
   const bool writes = ((depth_control & 2) && (depth_control & 4)) ||
-                      ((depth_control & 1) && ((stencil_ref_mask >> 16) & 0xFF) != 0);
+                      DmcStencilWrites(depth_control, stencil_ref_mask);
   const bool sampled = banjo::renut_gpu::DepthHandOverSampledOn();
   g_handover_depth_readonly = sampled && !writes;
   for (uint32_t i = 0; i < t.color_count; ++i) {
-    if (t.colors[i]->handed) [[unlikely]] {
+    if (t.colors[i]->handed && (!DmcColorHandOverReadonlyOn() || ((color_mask >> (4 * i)) & 0xFu) != 0u)) [[unlikely]] {
       g_materialise_cause = 7;
       DepthHandOverBeforeBindLocked(t.colors[i], nullptr, 0);
       g_materialise_cause = 9;
@@ -2464,12 +2497,13 @@ uint32_t ShaderProfileLabel(const Targets &t, const ShaderRecord *ps, const Pipe
 }
 
 // banjo-nx (2026-10-28, GPU block): 'depth_writes': the draw it binds for writes depth or stencil (a clear's binds do).
-bool BindTargets(const Targets &t, bool depth_writes = true) {
+bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mask = 0xFFFFu) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kBindTargets);  // blur-nx (2026-11-17)
   // kameo-nx (2026-11-03, banjo_deko3d_color_handover): a colour target holding a resolve left in its image; a whole clear
   // has given the image to the destination by now (ClearTargets), and a draw has drawn it (HandOverBeforeDrawLocked).
   for (uint32_t i = 0; i < t.color_count; ++i) {
-    if (t.colors[i]->handed) [[unlikely]]
+    if (t.colors[i]->handed &&
+        (!DmcColorHandOverReadonlyOn() || ((color_write_mask >> (4 * i)) & 0xFu) != 0u)) [[unlikely]]
       DepthHandOverBeforeBindLocked(t.colors[i], nullptr, 0);
   }
   if (t.depth && t.depth->handed) {
@@ -3619,6 +3653,42 @@ inline bool StageSwapOn() {
   return on && banjo::renut_gpu::g_ab_off_plain != 184;
 }
 // One stage's float constants (see above); 'ubo' its buffer's address.
+[[gnu::always_inline]] inline bool ConstantGroupDiffersPlain(const u8 *cached, const u8 *guest, u32 registers) {
+  uint64_t diff = 0;
+  for (u32 i = 0; i < 4; ++i) {
+    if (!((registers >> i) & 1))
+      continue;
+    uint64_t a[2], b[2];
+    std::memcpy(a, cached + i * 16, 16);
+    std::memcpy(b, guest + i * 16, 16);
+    diff |= (a[0] ^ b[0]) | (a[1] ^ b[1]);
+  }
+  return diff != 0;
+}
+[[gnu::always_inline]] inline bool ConstantGroupDiffers(const u8 *cached, const u8 *guest, u32 registers) {
+#if defined(__aarch64__)
+  if (!registers)
+    return false;
+  if (registers == 0xFu)
+    return banjo::renut_gpu::Line64Differs(cached, guest, true);
+  if ((registers & (registers - 1)) == 0) {
+    const u32 off = u32(std::countr_zero(registers)) * 16;
+    const uint8x16_t d = veorq_u8(vld1q_u8(cached + off), vld1q_u8(guest + off));
+    return vmaxvq_u32(vreinterpretq_u32_u8(d)) != 0;
+  }
+  const uint8x16x4_t a = vld1q_u8_x4(cached);
+  const uint8x16x4_t b = vld1q_u8_x4(guest);
+  const uint32x4_t sel = vtstq_u32(vdupq_n_u32(registers), uint32x4_t{1u, 2u, 4u, 8u});
+  const uint32x4_t d0 = vandq_u32(vreinterpretq_u32_u8(veorq_u8(a.val[0], b.val[0])), vdupq_laneq_u32(sel, 0));
+  const uint32x4_t d1 = vandq_u32(vreinterpretq_u32_u8(veorq_u8(a.val[1], b.val[1])), vdupq_laneq_u32(sel, 1));
+  const uint32x4_t d2 = vandq_u32(vreinterpretq_u32_u8(veorq_u8(a.val[2], b.val[2])), vdupq_laneq_u32(sel, 2));
+  const uint32x4_t d3 = vandq_u32(vreinterpretq_u32_u8(veorq_u8(a.val[3], b.val[3])), vdupq_laneq_u32(sel, 3));
+  return vmaxvq_u32(vorrq_u32(vorrq_u32(d0, d1), vorrq_u32(d2, d3))) != 0;
+#else
+  return ConstantGroupDiffersPlain(cached, guest, registers);
+#endif
+}
+
 // banjo-nx (2026-11-20, N&B's render thread against renut-nx 1.0.2 in Showdown Town): one copy (noclone): LTO's
 // constant propagation made two 6 KB copies of it, and both ran every draw (the instruction cache; 1.0.2 had one).
 [[gnu::noclone]] void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &constants, const u32 used[8],
@@ -3635,8 +3705,9 @@ inline bool StageSwapOn() {
   // Their 'valid' bits were cleared when they were pushed, and only a group update (which clears the owner) sets them.
   // 2026-10-28: banjo_renut_literals_resident, off (the console: the check cost more than the pushes it saved).
   static const bool literals_resident = REXCVAR_GET(banjo_renut_literals_resident);
-  if (literals_resident && literals && last.literals != literals && summary.literal_runs &&
-      banjo::renut_gpu::g_ab_off_plain != 34) {
+  const bool gv = GpuValidOn();  // deadpool-nx (deadpool_push_constants_gpu_valid)
+  if (literals_resident && literals && last.literals != literals && (!gv || last.lit_owner_groups) &&
+      summary.literal_runs && banjo::renut_gpu::g_ab_off_plain != 34) {
     const auto *lr = static_cast<const LiteralRuns *>(summary.literal_runs);
     bool resident = !lr->runs().empty();
     for (const LiteralRuns::Run &run : lr->runs()) {
@@ -3669,33 +3740,60 @@ inline bool StageSwapOn() {
     need[w] = used[w] & ~(own_literals ? own_literals[w] : 0u) & ~last.valid[w];
   const uint64_t unheld = RegisterGroups(need);
   const bool all_held = tracked && (dirty & summary.groups) == 0 && unheld == 0;
+  if (gv && all_held && (!literals || last.literals == literals) && !banjo::renut_gpu::PushConstantsVerifyOn()) {
+    for (uint64_t u = dirty; u;) {
+      const u32 word = u32(std::countl_zero(u)) >> 3;
+      const u32 byte = u32(u >> (56 - word * 8)) & 0xFFu;
+      last.valid[word] &= ~kGroupByteRegisters[byte];
+      u &= ~(uint64_t(0xFF) << (56 - word * 8));
+    }
+    *constants.dirty = 0;
+    banjo::renut_gpu::CountPushedConstants(0, 0);
+    if (DiagPushOn()) [[unlikely]] {
+      const bool vs_stage = ubo == g_pushed_buffers.address;
+      if (vs_stage && g_diag_draw_no_ps)
+        g_diag_push_float[3] += uint64_t(std::popcount(summary.groups)) * kConstantGroupBytes;
+    }
+    return;
+  }
   for (uint64_t check = all_held ? 0 : summary.groups & (unheld | dirty); check; check &= check - 1) {
     const u32 bit = u32(std::countr_zero(check));
     const u32 group = 63 - bit;
     const u32 lits = own_literals ? (own_literals[group / 8] >> (group % 8 * 4)) & 0xFu : 0u;
     const u32 registers = GroupRegisters(used, group) & ~lits;
     const u32 held = (last.valid[group / 8] >> (group % 8 * 4)) & 0xFu;
-    if (registers & ~held) {
-      push |= uint64_t(1) << bit;
-      continue;
-    }
-    if (!((dirty >> bit) & 1))
-      continue;  // valid, and the replay has not written it since
-    const u8 *cached = last.bytes + group * kConstantGroupBytes;
-    const u8 *guest = constants.Register(group * 4);
-    uint64_t diff = 0;
-    for (u32 i = 0; i < 4; ++i) {
-      if (!((registers >> i) & 1))
+    if (gv) {
+      if (!registers)
         continue;
-      uint64_t a[2], b[2];
-      std::memcpy(a, cached + i * 16, 16);
-      std::memcpy(b, guest + i * 16, 16);
-      diff |= (a[0] ^ b[0]) | (a[1] ^ b[1]);
+      const u32 gpu_held = (last.gpu_valid[group / 8] >> (group % 8 * 4)) & 0xFu;
+      if (registers & ~gpu_held) {
+        push |= uint64_t(1) << bit;
+        continue;
+      }
+      if (!(registers & ~held) && !((dirty >> bit) & 1))
+        continue;
+      const bool differs =
+          ConstantGroupDiffers(last.bytes + group * kConstantGroupBytes, constants.Register(group * 4), registers);
+      ++g_const_compared;
+      g_const_same += !differs;
+      if (differs)
+        push |= uint64_t(1) << bit;
+      else
+        last.valid[group / 8] |= registers << (group % 8 * 4);
+    } else {
+      if (registers & ~held) {
+        push |= uint64_t(1) << bit;
+        continue;
+      }
+      if (!((dirty >> bit) & 1))
+        continue;  // valid, and the replay has not written it since
+      const bool differs =
+          ConstantGroupDiffers(last.bytes + group * kConstantGroupBytes, constants.Register(group * 4), registers);
+      ++g_const_compared;
+      g_const_same += !differs;
+      if (differs)
+        push |= uint64_t(1) << bit;
     }
-    ++g_const_compared;
-    g_const_same += diff == 0;
-    if (diff)
-      push |= uint64_t(1) << bit;
   }
   // The updates, a run of consecutive groups at a time.
   uint64_t pushed_bytes = 0;
@@ -3729,8 +3827,17 @@ inline bool StageSwapOn() {
         CopyAndSwapGroup(constants.Register(group * 4), last.bytes + group * kConstantGroupBytes,
                          reinterpret_cast<u8 *>(lanes + k * (kConstantGroupBytes / 4)), nan_flush);
       last.valid[group / 8] |= 0xFu << (group % 8 * 4);
-      for (u32 q = 0; q < 4; ++q)
-        last.lit_owner[group * 4 + q] = nullptr;  // banjo-nx (2026-10-27): the device's bytes now
+      if (gv) {  // deadpool-nx (deadpool_push_constants_gpu_valid)
+        last.gpu_valid[group / 8] |= 0xFu << (group % 8 * 4);
+        if ((last.lit_owner_groups >> group) & 1) {
+          for (u32 q = 0; q < 4; ++q)
+            last.lit_owner[group * 4 + q] = nullptr;
+          last.lit_owner_groups &= ~(uint64_t(1) << group);
+        }
+      } else {
+        for (u32 q = 0; q < 4; ++q)
+          last.lit_owner[group * 4 + q] = nullptr;  // banjo-nx (2026-10-27): the device's bytes now
+      }
       const u32 lits = (last.literal_regs[group / 8] >> (group % 8 * 4)) & 0xFu;
       if (lits) {
         overwrote_literal = true;
@@ -3763,11 +3870,16 @@ inline bool StageSwapOn() {
         banjo::renut_gpu::record::PushUniform(cmd, ubo, kFloatConstantsUboBytes, run.first * 16, lr->values() + run.value_word,
                                  run.count * 16);
         pushed_bytes += run.count * 16;
-        for (u32 k = 0; k < run.count && run.first + k < 256; ++k)
+        for (u32 k = 0; k < run.count && run.first + k < 256; ++k) {
           last.lit_owner[run.first + k] = literals;  // banjo-nx (2026-10-27)
+          if (gv)
+            last.lit_owner_groups |= uint64_t(1) << ((run.first + k) / 4);
+        }
       }
       for (u32 w = 0; w < 8; ++w) {
         last.valid[w] &= ~lr->mask[w];
+        if (gv)
+          last.gpu_valid[w] &= ~lr->mask[w];
         last.literal_regs[w] |= lr->mask[w];
       }
       last.literals = literals;
@@ -3800,6 +3912,10 @@ inline bool StageSwapOn() {
       std::memcpy(run_values + run_count * 4, l.value, 16);
       ++run_count;
       last.valid[l.reg / 32] &= ~(1u << (l.reg % 32));
+      if (gv) {
+        last.gpu_valid[l.reg / 32] &= ~(1u << (l.reg % 32));
+        last.lit_owner_groups |= uint64_t(1) << (l.reg / 4);
+      }
       last.literal_regs[l.reg / 32] |= 1u << (l.reg % 32);
       last.lit_owner[l.reg] = literals;  // banjo-nx (2026-10-27)
     }
@@ -3814,8 +3930,17 @@ inline bool StageSwapOn() {
   if (constants.replay) {
     const uint64_t unsure = (tracked ? dirty : ~uint64_t(0)) & ~push;
     // banjo-nx (2026-10-20, from sa2-nx): with no group unsure (a chain draw whose groups are all clean) the loop changes nothing.
-    for (u32 word = 0; unsure && word < 8; ++word)
-      last.valid[word] &= ~kGroupByteRegisters[u32(unsure >> (56 - word * 8)) & 0xFFu] | used[word];
+    if (gv) {
+      for (uint64_t u = unsure; u;) {
+        const u32 word = u32(std::countl_zero(u)) >> 3;
+        const u32 byte = u32(u >> (56 - word * 8)) & 0xFFu;
+        last.valid[word] &= ~kGroupByteRegisters[byte] | used[word];
+        u &= ~(uint64_t(0xFF) << (56 - word * 8));
+      }
+    } else {
+      for (u32 word = 0; unsure && word < 8; ++word)
+        last.valid[word] &= ~kGroupByteRegisters[u32(unsure >> (56 - word * 8)) & 0xFFu] | used[word];
+    }
     last.replay = constants.replay;
     *constants.dirty = 0;
   } else {
@@ -3942,11 +4067,19 @@ inline void SetLoopConstants(SharedConstants &sc, const d3d::Device &dev) {
 
 // rr6-nx (2026-11-03) and vivapinata-nx: this draw's user clip plane 0, or zeros (a distance of 0 clips nothing). Plane 0 only, all
 // those games use; the log says if a draw asks for more. Bit 16 of PA_CL_CLIP_CNTL is clip_disable, as the emulated GPU reads it.
+REXCVAR_DEFINE_BOOL(deadpool_clip_plane_skip, true, "Banjo/Enhancements",
+                    "deadpool-nx (exact): skip writing user clip plane 0 to g_draw_sc when already zeros.")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+bool g_draw_sc_clip_plane = false;
 inline void SetUserClipPlane(SharedConstants &sc, const d3d::Device &dev, uint64_t vs_hash) {
+  static const bool skip = REXCVAR_GET(deadpool_clip_plane_skip);
   float plane[4] = {};
   const u32 clip_control = dev.m_ControlPacket.ClipControl;
   const u32 bits = clip_control & 0x3Fu;
-  if (bits && !(clip_control & 0x10000u) && banjo::renut_gpu::UserClipPlaneOn()) {
+  const bool active = bits && !(clip_control & 0x10000u) && banjo::renut_gpu::UserClipPlaneOn();
+  if (skip && !active && &sc == &g_draw_sc && !g_draw_sc_clip_plane)
+    return;
+  if (active) {
     if (bits & 1u) {
       for (u32 i = 0; i < 4; ++i)
         plane[i] = float(dev.m_ClipPlanes[0][i]);
@@ -3960,6 +4093,8 @@ inline void SetUserClipPlane(SharedConstants &sc, const d3d::Device &dev, uint64
     }
   }
   SetShared(sc, sc.user_clip_planes[0], plane);
+  if (skip && &sc == &g_draw_sc)
+    g_draw_sc_clip_plane = active && (bits & 1u);
 }
 
 inline bool PersistentSharedVerifyOn() {
@@ -5016,6 +5151,7 @@ inline u32 last_dim(const SharedConstants &sc, u32 r) {
   g_draw_sc.flt_max = std::numeric_limits<float>::max();
   g_draw_sc_track = {};
   g_draw_sc_track.ready = true;
+  g_draw_sc_clip_plane = false;
   g_sc_dirty = kAllSharedLines;
 }
 [[gnu::always_inline]] inline SharedConstants &DrawSharedLocked() {
@@ -11331,7 +11467,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       RestoreDepthFromColorLocked(targets.depth, color);
   }
   HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask));
+                           u32(device.dev().m_ValuesPacket.StencilRefMask),
+                           u32(device.dev().m_ValuesPacket.ColorMask) & 0xFFFFu);
   // banjo-nx (2026-10-28, cache-miss audit 2): the targets' write counters the draw bumps at its end (a miss there).
   for (u32 i = 0; i < targets.color_count; ++i)
     __builtin_prefetch(&targets.colors[i]->writes);
@@ -12027,7 +12164,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // that writes its depth or stencil (BindTargets then draws the resolve first).
   const u32 fast_dc = f.kp_hot.depth_control;
   const bool fast_depth_writes = ((fast_dc & 2) && (fast_dc & 4)) ||
-                                 ((fast_dc & 1) && ((f.kp_hot.stencil_ref_mask >> 16) & 0xFF) != 0);
+                                 DmcStencilWrites(fast_dc, f.kp_hot.stencil_ref_mask);
   // Port 179 (from fnxf_xiii; banjo_renut_edram_carry, off): before the bind test, so every draw marks its targets this
   // frame; a carry draws with its own framebuffer and resets g_bound, so the targets are bound again below.
   if (EdramCarryOn()) [[unlikely]]
@@ -12041,7 +12178,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     // blur-nx (2026-11-11, port 76; its key 220: blur_renut_edram_inherit): what other views wrote over a target this
     // draw keeps in part.
     InheritEdramBeforeDrawLocked(targets, f.kp_hot.color_mask, f.kp ? f.kp->blend_control : nullptr);
-    if (!BindTargets(targets, fast_depth_writes))
+    if (!BindTargets(targets, fast_depth_writes, f.kp_hot.color_mask))
       return -1;
     f.bound_framebuffer = g_bound.framebuffer;
     f.bind_layout_epoch = g_layout_epoch;
@@ -12127,7 +12264,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     }
   if (targets.depth) {
     const u32 dc = f.kp_hot.depth_control;
-    if (((dc & 2) && (dc & 4)) || ((dc & 1) && ((f.kp_hot.stencil_ref_mask >> 16) & 0xFF) != 0)) {
+    if (((dc & 2) && (dc & 4)) || DmcStencilWrites(dc, f.kp_hot.stencil_ref_mask)) {
       ++targets.depth->writes;
       targets.depth->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
     }
@@ -13399,7 +13536,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
   g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
   HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask));  // kameo-nx (2026-11-03)
+                           u32(device.dev().m_ValuesPacket.StencilRefMask),
+                           u32(device.dev().m_ValuesPacket.ColorMask) & 0xFFFFu);  // kameo-nx (2026-11-03)
   g_handover_targets = &targets;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   if (SasrtOrderEvery() > 0 && g_sasrt_order.on &&
       (targets.width != g_sasrt_order.tw || targets.height != g_sasrt_order.th)) [[unlikely]] {
@@ -14086,7 +14224,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   __builtin_prefetch(reinterpret_cast<const char *>(pipeline) + 64);
   // banjo-nx (2026-10-28, banjo_deko3d_depth_handover_readonly): whether this draw writes depth or stencil.
   const bool draw_depth_writes = ((key.depth_control & 2) && (key.depth_control & 4)) ||
-                                 ((key.depth_control & 1) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0);
+                                 DmcStencilWrites(key.depth_control, key.stencil_ref_mask);
   // Port 179 (from fnxf_xiii; banjo_renut_edram_carry, off): a target first drawn this frame without a clear.
   if (pipeline && EdramCarryOn()) [[unlikely]]
     CarryEdramBeforeDrawLocked(targets);
@@ -14094,7 +14232,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // keeps in part.
   if (pipeline)
     InheritEdramBeforeDrawLocked(targets, key.color_mask, key.blend_control);
-  if ((!pipeline || !BindTargets(targets, draw_depth_writes)) && ++g_dropped_draws[kDropPipeline])
+  if ((!pipeline || !BindTargets(targets, draw_depth_writes, key.color_mask)) && ++g_dropped_draws[kDropPipeline])
     return false;
 #if defined(PLUME_DEKO3D)
   // banjo-nx (2026-10-21, banjo_deko3d_async_variants): a pipeline drawing a shader's generic variant while its own was
@@ -14278,7 +14416,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   if (targets.depth) {
     const u32 dc = key.depth_control;
     const bool depth_writes = (dc & 2) && (dc & 4);
-    const bool stencil_writes = (dc & 1) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0;
+    const bool stencil_writes = DmcStencilWrites(dc, key.stencil_ref_mask);
     if (depth_writes || stencil_writes) {
       ++targets.depth->writes;
       targets.depth->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
@@ -15357,6 +15495,11 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
 
 // Depth resolve (shaders/host/depth_resolve.hlsli): 'src' of the depth target
 // to ('dest_x', 'dest_y') of the destination and of its guest words, in guest
+REXCVAR_DEFINE_BOOL(dmc_gpu_depth_resolve_float_only_fb, true, "Banjo/Renut",
+                    "From dmc_devil-nx: a depth resolve without its words binds the float target alone, not the float "
+                    "and words targets with the words write-masked. Exact.")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
 // pixels (the destination is of the surface's scale).
 bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src, i32 dest_x,
                   i32 dest_y, bool words = true) {
@@ -15370,6 +15513,13 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
       !s.depth_resolve_pipeline[variant]) {
     return false;
   }
+  bool float_1rt = !words && variant == 0 && s.sasrt_depth_float_pipeline && s.sasrt_depth_float_only_pipeline &&
+                   dest->texture && sasrt::gpu_round::On(sasrt::gpu_round::kDepthFloatPs);
+  if (float_1rt && !dest->dmc_depth_float_framebuffer) [[unlikely]] {
+    const plume::RenderTexture *one[] = {dest->texture.get()};
+    dest->dmc_depth_float_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(one, 1));
+  }
+  float_1rt = float_1rt && dest->dmc_depth_float_framebuffer;
   plume::RenderCommandList *cmd = s.command_list;
   static const uint32_t kProfileLabel = gpu_profile::Label("depth resolves");
   gpu_profile::Mark(s, kProfileLabel);
@@ -15378,12 +15528,13 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
     gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 0));
   TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::COLOR_WRITE);
-  TransitionTextureLocked(dest->words.get(), plume::RenderTextureLayout::COLOR_WRITE);
+  if (!float_1rt)
+    TransitionTextureLocked(dest->words.get(), plume::RenderTextureLayout::COLOR_WRITE);
   if (split) [[unlikely]] {
     gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 1));
     gpu_profile::CountDraw(s, SasrtResolvePartLabel(surface, 1));  // its resolves a frame
   }
-  cmd->setFramebuffer(dest->depth_framebuffer.get());
+  cmd->setFramebuffer(float_1rt ? dest->dmc_depth_float_framebuffer.get() : dest->depth_framebuffer.get());
   // Pixel coordinates are destination texels.
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(dest->alloc_width),
                                           float(dest->alloc_height)));
@@ -15393,8 +15544,11 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   // sasrt-nx (2026-11-08, sasrt_gpu_depth_resolve_float_ps; the second GPU round): the depth-only resolve with the
   // shader that computes the float alone (the words target is write-masked in both).
-  if (!words && variant == 0 && s.sasrt_depth_float_pipeline &&
-      sasrt::gpu_round::On(sasrt::gpu_round::kDepthFloatPs)) {
+  if (float_1rt) {
+    cmd->setPipeline(s.sasrt_depth_float_only_pipeline.get());
+    sasrt::gpu_round::Count(sasrt::gpu_round::kDepthFloatPs);
+  } else if (!words && variant == 0 && s.sasrt_depth_float_pipeline &&
+             sasrt::gpu_round::On(sasrt::gpu_round::kDepthFloatPs)) {
     cmd->setPipeline(s.sasrt_depth_float_pipeline.get());
     sasrt::gpu_round::Count(sasrt::gpu_round::kDepthFloatPs);
   } else {
@@ -16117,9 +16271,47 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
   return true;
 }
 
+REXCVAR_DEFINE_BOOL(ssasr_resolve_cleared_as_clear, true, "SSASR/GPU",
+                    "Renut's renderer: a colour resolve of a target untouched since its last whole clear (to 0 or 1 in "
+                    "every component) clears the destination's rect instead of copying the target into it (A/B 302).")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_ssasr_resolves_cleared = 0;
+bool SsasrResolveAsClearLocked(const HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect,
+                               uint32_t host_x, uint32_t host_y, float color_scale) {
+  static const bool on = REXCVAR_GET(ssasr_resolve_cleared_as_clear);
+  if (!on || banjo::renut_gpu::g_ab_off_plain == 302 || color_scale != 1.0f)
+    return false;
+  if (!surface->clear_known || surface->clear_generation != surface->generation ||
+      surface->clear_writes != surface->writes || surface->samples != plume::RenderSampleCount::COUNT_1 ||
+      surface->handed || !ResolveCopyPossible(surface, dest))
+    return false;
+  for (const float c : surface->clear_color)
+    if (c != 0.0f && c != 1.0f)
+      return false;
+  auto &s = State();
+  if (!dest->copy_framebuffer) {
+    const plume::RenderTexture *targets[] = {dest->texture.get()};
+    dest->copy_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
+    if (!dest->copy_framebuffer)
+      return false;
+  }
+  plume::RenderCommandList *cmd = s.command_list;
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::COLOR_WRITE);
+  cmd->setFramebuffer(dest->copy_framebuffer.get());
+  const plume::RenderRect r(int32_t(host_x), int32_t(host_y), int32_t(host_x) + (rect.right - rect.left),
+                            int32_t(host_y) + (rect.bottom - rect.top));
+  const float *c = surface->clear_color;
+  cmd->clearColor(0, plume::RenderColor(c[0], c[1], c[2], c[3]), &r, 1);
+  ++g_ssasr_resolves_cleared;
+  g_bound.framebuffer = nullptr;
+  return true;
+}
+
 bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
                      uint32_t host_y, bool convert, float color_scale) {
   auto &s = State();
+  if (!convert && SsasrResolveAsClearLocked(surface, dest, rect, host_x, host_y, color_scale))
+    return true;
   // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): 'convert', a destination kept in another
   // format (ResolveTarget): the texel load gives the source's values, the target's format stores them.
   if (convert ? !(s.resolve_copy_ps && dest->texture && dest->render_target &&

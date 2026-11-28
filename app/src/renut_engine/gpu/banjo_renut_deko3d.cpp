@@ -63,6 +63,12 @@ REXCVAR_DEFINE_BOOL(lo_deko3d_relaxed_descriptor_counters, true, "Banjo/Enhancem
                     "increments, so the write does not wait for its store into the uncached descriptor memory to drain. "
                     "false: the ordered increments as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(dmc_deko3d_blend_words_needed, true, "Banjo/Enhancements",
+                    "dmc_devil-nx (exact): skip replaying blendWords for render targets whose FuncAlphaDst matches color")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(dmc_deko3d_srgb_register_kept, true, "Banjo/Enhancements",
+                    "dmc_devil-nx (exact): skip rewriting framebuffer sRGB register 0x56E when unchanged in list")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
@@ -608,6 +614,8 @@ void InstallShaderCache() {
   options.diagBarriers = REXCVAR_GET(sasrt_deko3d_diag_barriers);  // sasrt-nx (2026-11-08)
   options.descriptorCache = REXCVAR_GET(lo_deko3d_descriptor_cache);                       // port 59
   options.relaxedDescriptorCounters = REXCVAR_GET(lo_deko3d_relaxed_descriptor_counters);  // port 59
+  options.blendWordsNeeded = REXCVAR_GET(dmc_deko3d_blend_words_needed);  // dmc_devil-nx (port 351)
+  options.srgbRegisterKept = REXCVAR_GET(dmc_deko3d_srgb_register_kept);  // dmc_devil-nx (port 351)
   plume::Deko3DSetOptions(options);
   sasrt::gpu_round::ApplyPlume();  // sasrt-nx (2026-11-08): the GPU round's items in plume (preciseDepthResolve)
   // banjo-nx (2026-10-28, the console's OOM): a block that finds no room in the heap gets the spare command buffers'.

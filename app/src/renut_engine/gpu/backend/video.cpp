@@ -403,6 +403,13 @@ bool BuildDepthResolvePipelines(VideoState &s) {
       }
       if (s.sasrt_depth_float_pipeline)
         s.sasrt_depth_float_pipeline->setName("sasrt depth resolve, the float alone");
+      if (s.sasrt_depth_float_ps && REXCVAR_QUERY(bool, dmc_gpu_depth_resolve_float_only_fb)) {
+        plume::RenderGraphicsPipelineDesc float_only = desc;
+        float_only.renderTargetCount = 1;
+        s.sasrt_depth_float_only_pipeline = s.device->createGraphicsPipeline(float_only);
+        if (s.sasrt_depth_float_only_pipeline)
+          s.sasrt_depth_float_only_pipeline->setName("dmc depth resolve, the float alone, one target");
+      }
     }
   }
   return true;
@@ -813,9 +820,19 @@ void StageSubmitCall(const void *a) {
                                   args.signal ? signals : nullptr, args.signal ? 1 : 0, args.fence);
 }
 
+// deadpool-nx (2026-11-17, its checkpoint 8c90b5ca): PublishAll.
+REXCVAR_DEFINE_BOOL(deadpool_publish_all_direct, true, "Banjo/Enhancements",
+                    "deadpool-nx (exact): at a submit the upload ranges written since the last hand-off are cleaned by "
+                    "the submitting thread (UploadRing::Publish) once the ring cleaner has the ones handed to it, "
+                    "instead of being queued to the cleaner only to be waited for")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 // Every range written so far is clean (handed to the cleaner and waited for, the rest by Publish).
 void PublishAll(VideoState &s, uint32_t slot) {
-  if (UseRingCleaner()) {
+  static const bool direct = REXCVAR_GET(deadpool_publish_all_direct);
+  if (UseRingCleaner() && direct) {
+    RingCleaner::Instance().Wait(UINT64_MAX);
+  } else if (UseRingCleaner()) {
     std::vector<UploadRing::Range> ranges;
     s.uploads[slot].HandOff(ranges);
     RingCleaner::Instance().Enqueue(std::move(ranges));

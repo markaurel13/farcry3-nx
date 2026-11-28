@@ -924,6 +924,8 @@ void Retire(HostTexture &t) {
   t.level0_slot = UINT32_MAX;
   Video::RetireLocked(std::move(t.level0_view));
   Video::RetireLocked(std::move(t.copy_framebuffer));  // banjo-nx (2026-10-18)
+  if (t.dmc_depth_float_framebuffer) [[unlikely]]  // dmc_devil-nx (dmc_gpu_depth_resolve_float_only_fb)
+    Video::RetireLocked(std::move(t.dmc_depth_float_framebuffer));
   Video::RetireLocked(std::move(t.view));
   // blur-nx (2026-11-17, audit #4, blur_renut_texture_pool): the image Create made for it, back to the pool.
   if (t.texture && t.pool_texture == t.texture.get())

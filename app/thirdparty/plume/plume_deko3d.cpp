@@ -3013,6 +3013,8 @@ namespace plume {
                 s.alphaBlendOp = toDk(b.blendOpAlpha);
                 s.srcAlphaBlendFactor = toDkAlpha(b.srcBlendAlpha);
                 s.dstAlphaBlendFactor = toDkAlpha(b.dstBlendAlpha);
+                if (s.dstAlphaBlendFactor != s.dstColorBlendFactor)  // dmc_devil-nx (Deko3DOptions::blendWordsNeeded)
+                    p->blendWordsMask |= 1u << i;
                 for (RenderBlend f : {b.srcBlend, b.dstBlend, b.srcBlendAlpha, b.dstBlendAlpha})
                     p->usesBlendConstant = p->usesBlendConstant || f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR;
             }

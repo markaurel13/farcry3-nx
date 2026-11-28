@@ -385,6 +385,7 @@ namespace plume {
         DkColorWriteState colorWrite{};
         DkBlendState blend[8]{};
         uint32_t blendWords[8][7]{}; // the IndependentBlend registers written again (deko3d 0.5.0's FuncAlphaDst)
+        uint8_t blendWordsMask = 0;  // dmc_devil-nx (Deko3DOptions::blendWordsNeeded)
         DkDepthStencilState depthStencil{};
         uint8_t stencilReadMask = 0xFF, stencilWriteMask = 0xFF, stencilReference = 0;
         float depthBias = 0.0f, depthBiasClamp = 0.0f, slopeScaledDepthBias = 0.0f;
@@ -639,6 +640,7 @@ namespace plume {
         // command calls flushBarriers. Without a Full first nothing is held back.
         bool copyRunFenced = false;
         uint32_t sampleMaskSet = 0xFFFFFFFFu;  // port 166: the mask last recorded (none yet in this list)
+        uint8_t srgbSet = 0xFFu;  // dmc_devil-nx (Deko3DOptions::srgbRegisterKept): 0x56E as last written; 0xFF: unknown
         void flushBarriers() {
             flushBarriersRaw();
             copyRunFenced = false;
@@ -1328,6 +1330,9 @@ namespace plume {
         bool relaxedDescriptorCounters = true;
         // banjo-nx (2026-11-21, banjo_deko3d_cached_commands): command memory CPU-cached, cleaned after FinishList.
         bool cachedCommands = false;
+        // dmc_devil-nx (dmc_deko3d_blend_words_needed, dmc_deko3d_srgb_register_kept):
+        bool blendWordsNeeded = false;
+        bool srgbRegisterKept = false;
     };
     // sasrt-nx (2026-11-08, Deko3DOptions::dataOnlyInvalidate): plume's own invalidate bit, above deko3d's flags.
     constexpr uint32_t Deko3DDataInvalidate = 1u << 30;

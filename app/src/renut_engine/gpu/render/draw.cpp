@@ -12116,6 +12116,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
 
   // The pipeline key and the pipeline: the draw before's when nothing MakeKey reads changed; else from the pipeline
   // cache (FastPipeline) by the render state's epoch and the rest of the key's inputs; else made and looked up.
+  bool key_inputs = false;
   {
     ::renut::gpu::census::Scope pipe_scope(::renut::gpu::census::kPipelineSetup);
     const int ab_off = ab;
@@ -12238,7 +12239,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const u32 plain_fetches = sk.plain;  // sasrt-nx (2026-11-08); vivapinata-nx: vs (kept or made above)
   const u32 clip_bit = sk.clip;  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
   const SasrtSpecWords &spec_words = sk.words;  // sasrt-nx (third round)
-  const bool key_inputs = f.key_rs_epoch != f.rs_epoch || !f.pipeline || !f.kp || depth_only != f.depth_only ||
+  key_inputs = f.key_rs_epoch != f.rs_epoch || !f.pipeline || !f.kp || depth_only != f.depth_only ||
                           !SameBytes<sizeof(spec_words.w)>(f.kp->sasrt_words, spec_words.w) ||  // sasrt-nx; inline
                           misc != f.key_misc || f.prebuild_epoch != prebuild_epoch ||
                           f.kp->fetch_pad != (f.kp->pixel_shader ? plain_fetches : 0u) ||

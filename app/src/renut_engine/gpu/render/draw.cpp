@@ -1145,6 +1145,8 @@ constexpr u32 kFetchCoverCount = 16;
 FetchCover g_fetch_covers[kFetchCoverCount];
 u32 g_fetch_cover_next = 0;
 
+bool KickHeld(const u8 *data, size_t bytes, uint64_t made, uint64_t ring_resets, uint64_t &checked);
+
 bool FindFetchCover(const u8 *src, u32 size, const plume::RenderBuffer *chunk, u32 &out_offset) {
   if (!src || !size || !chunk)
     return false;

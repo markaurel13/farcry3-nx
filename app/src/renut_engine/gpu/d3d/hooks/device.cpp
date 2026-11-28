@@ -1077,6 +1077,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
         scaler[i] = i32(u32(p[i]));
   }
   render_thread::QueueFrame([front_buffer, swap_ordinal, scaler] {
+    ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kPresent);
     PresentImage image;
     {
       std::lock_guard lock(State().mutex);

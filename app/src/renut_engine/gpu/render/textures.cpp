@@ -2,6 +2,7 @@
  * @file    gpu/render/textures.cpp
  */
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/stage_census.h"
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 
@@ -1789,6 +1790,7 @@ void NoteTextureUnlocked(u32 resource_va) {
 }
 
 void FlushTextureFillsLocked() {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kFlushTex);
   for (const PendingFill &f : g_pending_fills) {
     ReadLevelParallel(f.info, f.fetch, f.src, f.blocks_w, f.blocks_h, f.depth, f.dst, f.row_pitch,
                       f.slice_pitch);  // port 171

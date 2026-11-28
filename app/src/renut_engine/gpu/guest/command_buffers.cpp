@@ -3263,6 +3263,7 @@ struct Scope {
 
 [[gnu::noclone]] void Replay(const u8 *running, const BufferSet &buffers, u32 command_buffer_va, u32 depth,
             u32 predication) {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kReplay);
   if (depth >= kMaxRunDepth)
     return;
   auto it = buffers.find(command_buffer_va);

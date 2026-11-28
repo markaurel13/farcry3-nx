@@ -39,6 +39,9 @@ enum Stage : uint32_t {
   kBeginCbFence,   // D3DDevice_BeginCommandBuffer's BlockOnFence (the job threads)
   kFlushFills,     // FlushVertexFillsLocked (stream conversions + fetch copies)
   kKickLocked,     // Video::KickLocked (ring cleaner wait + executeCommandLists)
+  kReplay,         // command_buffers.cpp Replay (depth == 0)
+  kPresent,        // device.cpp QueueFrame Present
+  kFlushTex,       // textures.cpp FlushTextureFillsLocked
   kStageCount
 };
 

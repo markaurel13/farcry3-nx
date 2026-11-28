@@ -176,6 +176,8 @@ namespace plume {
         // sasrt-nx (2026-11-08, Deko3DOptions::trackedReadWait): the fragment-wait epoch of its last write (bound as a target,
         // cleared, copied or resolved into, decompressed); 0: never.
         mutable uint64_t writtenWaitEpoch = 0;
+        // fc3-nx: texture-cache drop epoch of its last write (target, clear, copy, resolve, upload, depth decompress).
+        mutable uint64_t writtenTexDropEpoch = 0;
         // sasrt-nx (2026-11-08, Deko3DOptions::preciseDepthResolve): a compressed depth image may hold compressed tiles
         // written since its last decompression (true until one: nothing known). Set where the GPU writes it (a draw that
         // writes depth or stencil, a clear, a copy, upload, blit or resolve into it), cleared by dkCmdBufResolveDepthValues
@@ -1308,6 +1310,9 @@ namespace plume {
         // drops the texture cache only when it was bound for sampling since the last drop that waited for the GPU
         // (Deko3DTexture::sampledEpoch): the cache holds no line of an image no draw sampled since.
         bool trackedImageInvalidate = false;
+        // fc3-nx (fc3_gpu_texture_drop_written): drop the texture cache on a read move only when the texture was written
+        // since the last drop (writtenTexDropEpoch == g_deko3dTexDropEpoch). Safe for compressed render targets.
+        bool writtenTexDropTracked = false;
         // sasrt-nx (2026-11-08, sasrt_gpu_target_wait_tracked): a barrier that only moves textures into target layouts is
         // not recorded when none of them was used (sampled, copied, resolved, decompressed) since the last fragment wait
         // (Deko3DTexture::usedWaitEpoch).

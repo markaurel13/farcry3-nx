@@ -94,6 +94,12 @@ REXCVAR_DEFINE_BOOL(banjo_renut_deferred_narrow_groups, true, "Banjo/Enhancement
                     "banjo_renut_deferred_narrow (blur-nx #53): the float constants copied by the 64-byte groups "
                     "(four registers) the shaders read, not up to their highest register. Exact either way")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(deadpool_delta_copies, true, "Banjo/Enhancements",
+                    "deadpool-nx (port 316): short delta chunks (<64 B) copied with inline fixed-size loads/stores")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(ssasr_capture_pool_mb, 64, "Banjo/Enhancements",
+                     "ssasr-nx (port 385): cap in MB on pooled DrawCapture storage (was 32 MB)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_renut_deferred_narrow_poison, false, "Banjo/Debug",
                     "banjo_renut_deferred_narrow's check: the float constant registers a narrowed capture leaves out "
                     "are filled with NaNs (a render path that read them would draw visibly wrong)")
@@ -291,7 +297,10 @@ private:
   // 12.9 KB each: the byte cap holds them to about as many as before (32 MB: 2,048 of those were 26 MB).
   static constexpr size_t kMaxFree = 2048;        // more than a frame's draws in flight (banjo-nx: ~2,000 a frame)
   static constexpr size_t kMaxFreeSmall = 8192;   // bangaio-nx: twice the storm's
-  static constexpr size_t kMaxHeldBytes = size_t(32) << 20;
+  static size_t MaxHeldBytes() {
+    static const size_t v = size_t(std::clamp(int(REXCVAR_GET(ssasr_capture_pool_mb)), 8, 512)) << 20;
+    return v;
+  }
   static constexpr size_t kBatch = 32;      // banjo-nx (from sa2-nx): captures a thread takes or gives back at once
 
   static u32 HeldBytes(const DrawCapture &c) {
@@ -300,7 +309,7 @@ private:
   }
   // Under mutex_; 'small': SmallCapturesOn().
   bool KeepLocked(DrawCapture *c, bool small) {
-    if (small ? free_.size() >= kMaxFreeSmall || held_ + c->held > kMaxHeldBytes : free_.size() >= kMaxFree)
+    if (small ? free_.size() >= kMaxFreeSmall || held_ + c->held > MaxHeldBytes() : free_.size() >= kMaxFree)
       return false;
     free_.push_back(c);
     free_held_.push_back(c->held);
@@ -905,6 +914,33 @@ DrawCapture *CaptureDeferred(u32 device_va, const DrawCall &call) {
   return capture;
 }
 
+inline void ShortChunkCopy(u8 *dst, const u8 *src, u32 size) {
+  if (size >= 16) {
+    u32 k = 0;
+    for (; k + 16 <= size; k += 16)
+      std::memcpy(dst + k, src + k, 16);
+    if (k < size)
+      std::memcpy(dst + size - 16, src + size - 16, 16);
+    return;
+  }
+  if (size >= 8) {
+    std::memcpy(dst, src, 8);
+    std::memcpy(dst + size - 8, src + size - 8, 8);
+    return;
+  }
+  if (size >= 4) {
+    std::memcpy(dst, src, 4);
+    std::memcpy(dst + size - 4, src + size - 4, 4);
+    return;
+  }
+  for (u32 k = 0; k < size; ++k)
+    dst[k] = src[k];
+}
+inline bool DeltaCopiesOn() {
+  static const bool on = REXCVAR_GET(deadpool_delta_copies);
+  return on;
+}
+
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_snapshot_deltas): a draw of the chain. Requires g_delta.mutex, held until the capture
 // is queued.
 DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
@@ -952,6 +988,9 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
       if (size == kDeltaUnitBytes) {
         std::memcpy(c.shadow + at, bytes + at, kDeltaUnitBytes);
         std::memcpy(to, bytes + at, kDeltaUnitBytes);
+      } else if (DeltaCopiesOn()) {
+        ShortChunkCopy(c.shadow + at, bytes + at, size);
+        ShortChunkCopy(to, bytes + at, size);
       } else {
         std::memcpy(c.shadow + at, bytes + at, size);
         std::memcpy(to, bytes + at, size);

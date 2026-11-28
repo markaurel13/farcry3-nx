@@ -69,6 +69,10 @@ REXCVAR_DEFINE_BOOL(dmc_deko3d_blend_words_needed, true, "Banjo/Enhancements",
 REXCVAR_DEFINE_BOOL(dmc_deko3d_srgb_register_kept, true, "Banjo/Enhancements",
                     "dmc_devil-nx (exact): skip rewriting framebuffer sRGB register 0x56E when unchanged in list")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(fc3_gpu_texture_drop_written, true, "FC3/GPU",
+                    "deko3d renderer: drop the texture cache and wait for fragments on a read move only when the texture "
+                    "was written since the last drop/wait (safe for compressed render targets)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
@@ -616,6 +620,7 @@ void InstallShaderCache() {
   options.relaxedDescriptorCounters = REXCVAR_GET(lo_deko3d_relaxed_descriptor_counters);  // port 59
   options.blendWordsNeeded = REXCVAR_GET(dmc_deko3d_blend_words_needed);  // dmc_devil-nx (port 351)
   options.srgbRegisterKept = REXCVAR_GET(dmc_deko3d_srgb_register_kept);  // dmc_devil-nx (port 351)
+  options.writtenTexDropTracked = REXCVAR_GET(fc3_gpu_texture_drop_written);
   plume::Deko3DSetOptions(options);
   sasrt::gpu_round::ApplyPlume();  // sasrt-nx (2026-11-08): the GPU round's items in plume (preciseDepthResolve)
   // banjo-nx (2026-10-28, the console's OOM): a block that finds no room in the heap gets the spare command buffers'.

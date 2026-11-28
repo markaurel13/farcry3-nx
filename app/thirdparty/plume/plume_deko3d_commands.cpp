@@ -527,16 +527,19 @@ namespace plume {
             case RenderTextureLayout::GENERAL: {
                 // sasrt-nx (2026-11-08, Deko3DOptions::trackedImageInvalidate): only a texture sampled since the last
                 // drop can have lines in the cache.
+                // fc3-nx (writtenTexDropTracked): only a texture written since the last drop needs the drop.
                 const Deko3DTexture *t = static_cast<const Deko3DTexture *>(textureBarriers[i].texture);
-                const bool drop = !Deko3DGetOptions().trackedImageInvalidate || !t ||
-                                  t->sampledEpoch == g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                const bool drop = Deko3DGetOptions().writtenTexDropTracked
+                    ? (!t || t->writtenTexDropEpoch == g_deko3dTexDropEpoch.load(std::memory_order_relaxed))
+                    : (!Deko3DGetOptions().trackedImageInvalidate || !t ||
+                       t->sampledEpoch == g_deko3dTexDropEpoch.load(std::memory_order_relaxed));
                 if (drop)
                     invalidate |= DkInvalidateFlags_Image;
                 else
                     bumpRound(42);  // sasrt::gpu_round::kTexDropTracked: a read move without the drop
                 // sasrt-nx (2026-11-08, Deko3DOptions::trackedReadWait): the wait only for a texture written since the last
                 // wait, or with its drop due (which waits for the GPU's earlier work).
-                const bool written = !Deko3DGetOptions().trackedReadWait || !t ||
+                const bool written = (!Deko3DGetOptions().trackedReadWait && !Deko3DGetOptions().writtenTexDropTracked) || !t ||
                                      t->writtenWaitEpoch == g_deko3dWaitEpoch.load(std::memory_order_relaxed);
                 if (drop || written) {
                     mode = std::max(mode, DkBarrier_Fragments);
@@ -549,11 +552,24 @@ namespace plume {
             case RenderTextureLayout::COPY_DEST:
             case RenderTextureLayout::RESOLVE_SOURCE:
             case RenderTextureLayout::RESOLVE_DEST:
+                if (textureBarriers[i].layout == RenderTextureLayout::COPY_DEST ||
+                    textureBarriers[i].layout == RenderTextureLayout::RESOLVE_DEST) {
+                    if (const Deko3DTexture *dt = static_cast<const Deko3DTexture *>(textureBarriers[i].texture)) {
+                        dt->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                        dt->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+                    }
+                }
                 copy = true;
                 break;
             case RenderTextureLayout::PRESENT:
             case RenderTextureLayout::COLOR_WRITE:
             case RenderTextureLayout::DEPTH_WRITE:
+                if (textureBarriers[i].layout != RenderTextureLayout::PRESENT) {
+                    if (const Deko3DTexture *wt = static_cast<const Deko3DTexture *>(textureBarriers[i].texture)) {
+                        wt->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                        wt->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+                    }
+                }
                 mode = std::max(mode, DkBarrier_Fragments);
                 // banjo-nx (2026-10-19, Deko3DOptions::leanBarriers): written next, not read: no invalidation.
                 if (!Deko3DGetOptions().leanBarriers)
@@ -785,12 +801,17 @@ namespace plume {
         if (!framebuffer)
             return;
         const uint64_t now = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+        const uint64_t dropNow = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
         for (uint32_t i = 0; i < framebuffer->colorCount; i++) {
-            if (const Deko3DTexture *t = framebuffer->colorTextures[i])
+            if (const Deko3DTexture *t = framebuffer->colorTextures[i]) {
                 t->writtenWaitEpoch = now;
+                t->writtenTexDropEpoch = dropNow;
+            }
         }
-        if (framebuffer->hasDepth && framebuffer->depthTexture)
+        if (framebuffer->hasDepth && framebuffer->depthTexture) {
             framebuffer->depthTexture->writtenWaitEpoch = now;
+            framebuffer->depthTexture->writtenTexDropEpoch = dropNow;
+        }
     }
 
     void Deko3DCommandList::markBoundSampled() {
@@ -1586,6 +1607,12 @@ namespace plume {
             }
         }
         restoreScissors();
+        if (framebuffer && attachmentIndex < framebuffer->colorCount) {
+            if (const Deko3DTexture *t = framebuffer->colorTextures[attachmentIndex]) {
+                t->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                t->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+            }
+        }
     }
 
     void Deko3DCommandList::clearDepthStencil(bool clearDepth, bool clearStencil, float depthValue, uint32_t stencilValue, const RenderRect *rects, uint32_t rectsCount) {
@@ -1617,8 +1644,11 @@ namespace plume {
         // sasrt-nx (2026-10-21, Deko3DOptions::depthResolve): a clear leaves compressed tiles.
         if (framebuffer && framebuffer->hasDepth && framebuffer->depthCompressed && Deko3DGetOptions().depthResolve)
             depthDirty = true;
-        if (framebuffer && framebuffer->depthTexture)
+        if (framebuffer && framebuffer->depthTexture) {
             framebuffer->depthTexture->depthUnresolved = true;  // sasrt-nx (2026-11-08, preciseDepthResolve)
+            framebuffer->depthTexture->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+            framebuffer->depthTexture->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+        }
     }
 
     // Port 161 (from fnxf_xiii): see copyRunFenced (plume_deko3d.h).
@@ -1825,6 +1855,10 @@ namespace plume {
     }
 
     void Deko3DCommandList::invalidateZcullAfterCopy(const Deko3DTexture *dst) {
+        if (dst) {
+            dst->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+            dst->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+        }
         dst->depthUnresolved = true;  // sasrt-nx (2026-11-08, preciseDepthResolve): written by a copy
         // banjo-nx (2026-10-18): deko3d drops the Zcull data only when another depth target is bound; a copy into the
         // bound one (the copy engine does not update Zcull) leaves it describing the old depth, which would cull draws
@@ -1867,6 +1901,8 @@ namespace plume {
         // last bound framebuffer skipped its bind: draws with no targets); the image known decompressed
         // (preciseDepthResolve).
         markUsed(t);
+        t->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+        t->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
         if (g_deko3dTrace)
             Deko3DTraceToken("Z");
         dkCmdBufBindRenderTargets(cmd, nullptr, 0, &t->depthPendingView);
@@ -1894,8 +1930,13 @@ namespace plume {
         if (!depthDirty)
             return;
         depthDirty = false;
-        if (framebuffer && framebuffer->hasDepth)  // sasrt-nx (2026-11-08)
+        if (framebuffer && framebuffer->hasDepth) {  // sasrt-nx (2026-11-08)
             markUsed(framebuffer->depthTexture);
+            if (framebuffer->depthTexture) {
+                framebuffer->depthTexture->writtenTexDropEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
+                framebuffer->depthTexture->writtenWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+            }
+        }
         if (!Deko3DGetOptions().depthResolve)
             return;
         // sasrt-nx (2026-11-08, Deko3DOptions::decompressMerge): the pending barrier after the decompression, with the

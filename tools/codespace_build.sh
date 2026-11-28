@@ -287,14 +287,38 @@ PY
     python3 tools/renut_switch_shader_cache.py --pc app/out/pc
   fi
 
+  PIPELINE_LIST=""
+  for _pl in out/pipeline_list.bin app/config/pipeline_list.bin out/switch_sd/switch/fc3-nx/pipeline_list.bin; do
+    if [ -f "$_pl" ]; then
+      PIPELINE_LIST="$_pl"
+      break
+    fi
+  done
+
+  NEED_DKSH=0
   if [ "$FORCE_SHADERS" = "1" ] || [ ! -f "app/out/renut_switch/$DKSH_NAME" ]; then
+    NEED_DKSH=1
+  elif [ -n "$PIPELINE_LIST" ] && [ "$PIPELINE_LIST" -nt "app/out/renut_switch/$DKSH_NAME" ]; then
+    NEED_DKSH=1
+  fi
+
+  if [ "$NEED_DKSH" = "1" ]; then
     if [ ! -d out/deko3d_shaders/glsl_opt ]; then
       python3 tools/deko3d_shaders.py --spirv out/deko3d_shaders/spirv --out out/deko3d_shaders --jobs "$JOBS" --no-uam
       python3 tools/deko3d_glsl_opt.py --in out/deko3d_shaders/glsl --out out/deko3d_shaders/glsl_opt --jobs "$JOBS"
     fi
-    UAM_BANJO_FLAGS="$UAM_FLAGS" python3 tools/deko3d_variant_cache.py \
-      --generic --glsl out/deko3d_shaders/glsl_opt \
-      --out "app/out/renut_switch/$DKSH_NAME" --jobs "$JOBS"
+    VARIANT_ARGS=(--generic --glsl out/deko3d_shaders/glsl_opt --out "app/out/renut_switch/$DKSH_NAME" --jobs "$JOBS")
+    if [ -n "$PIPELINE_LIST" ]; then
+      echo "  Using pipeline list: $PIPELINE_LIST"
+      VARIANT_ARGS+=(--list "$PIPELINE_LIST")
+    fi
+    if [ -f out/switch_live.log ]; then
+      VARIANT_ARGS+=(--runtime-log out/switch_live.log)
+    fi
+    if [ -f "app/out/renut_switch/$DKSH_NAME" ] && [ "$FORCE_SHADERS" != "1" ]; then
+      VARIANT_ARGS+=(--merge "app/out/renut_switch/$DKSH_NAME")
+    fi
+    UAM_BANJO_FLAGS="$UAM_FLAGS" python3 tools/deko3d_variant_cache.py "${VARIANT_ARGS[@]}"
   fi
 
   NEED_HOST_SHADERS=0

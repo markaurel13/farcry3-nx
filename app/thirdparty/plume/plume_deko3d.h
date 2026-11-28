@@ -29,6 +29,10 @@
 #include <vector>
 
 namespace plume {
+    // banjo-nx (2026-11-20): plume's atomic statistics bumps (Deko3DStats: binds, barriers, the GPU round's counts),
+    // off when the renderer's report counts are (banjo_renut_draw_counts, log_level "off"). The plain per-list counts
+    // (statDraws, statTexRuns...) stay.
+    extern bool g_deko3dCounts;
     // RenderShaderFormat::DEKO3D's container.
     struct Deko3DShaderBlob {
         static constexpr uint32_t Magic = 0x334B4442; // "BDK3"
@@ -107,6 +111,14 @@ namespace plume {
 
     struct Deko3DDevice;
     struct Deko3DCommandQueue;
+
+    // banjo-nx (2026-11-21, the core-3 command stage): called first by the destructors of the objects a command list's
+    // calls name. Null: none.
+    extern void (*g_deko3dBeforeDestroyHook)();
+    inline void Deko3DBeforeDestroy() {
+        if (g_deko3dBeforeDestroyHook)
+            g_deko3dBeforeDestroyHook();
+    }
 
     struct Deko3DBuffer : RenderBuffer {
         Deko3DDevice *device = nullptr;
@@ -191,6 +203,7 @@ namespace plume {
         // first write. Renut gives every texture slot a view, so this is the cache that serves it.
         mutable DkImageDescriptor sampledDescriptor{};
         mutable std::atomic<bool> sampledDescriptorReady{false};
+        ~Deko3DTextureView() { Deko3DBeforeDestroy(); }  // banjo-nx (2026-11-21)
     };
 
     struct Deko3DSampler : RenderSampler {
@@ -642,8 +655,13 @@ namespace plume {
         void markTargetsWritten();  // sasrt-nx (2026-11-08, trackedReadWait): the bound framebuffer's textures
         uint32_t extraFragTex[8] = {};  // Deko3DBindFragmentTextures' ids (not in boundTex)
         uint32_t extraFragTexCount = 0;
-        static void bumpStat(std::atomic<uint64_t> &c) { c.store(c.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
+        static void bumpStat(std::atomic<uint64_t> &c) {
+            if (g_deko3dCounts)
+                c.store(c.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        }
         static void bumpRound(int i) {
+            if (!g_deko3dCounts)
+                return;
             std::atomic<uint64_t> &c = GetDeko3DStats().sasrtRound[i];
             c.store(c.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         }
@@ -772,6 +790,9 @@ namespace plume {
             bool async = false;
             bool cached = false;  // banjo-nx (2026-10-23): read from the cache file, not compiled (asyncCacheReads)
             bool drawWaits = false;  // banjo-nx (2026-10-23): blocking, and the waiting thread draws (the game stops)
+            // banjo-nx (2026-11-20): blocking, for a pipeline its draws badly need (Deko3DSetUrgentVariants: Renut's
+            // fetch-specialised pipelines, built on the prebuild thread while the draws use the generic one): no rest.
+            bool urgent = false;
             bool background = false;  // asked by a thread that does not draw (Deko3DSetBackgroundThread): queued last
             Deko3DVariantRequest request;  // the text is made from it on the uam thread, one at a time
             std::string ownSource;
@@ -989,6 +1010,17 @@ namespace plume {
         return Deko3DPushUniformSlow(commandList, address, uboSize, offset, data, size);
     }
     bool Deko3DSetSharedWords(RenderCommandList *commandList, const void *cpu, uint32_t size);
+    // banjo-nx (2026-11-21, the core-3 command stage): DescriptorSet::setTexture's imageSizes / imageTextures update.
+    struct Deko3DImageTrack {
+        struct Deko3DDescriptorSet *set;
+        uint32_t id;
+        const struct Deko3DTexture *texture;
+        uint32_t size[3];
+        bool sized;
+    };
+    using Deko3DImageTrackHook = bool (*)(const Deko3DImageTrack &track);
+    void Deko3DSetImageTrackHook(Deko3DImageTrackHook hook);
+    void Deko3DApplyImageTrack(const Deko3DImageTrack &track);
     // banjo-nx: the queue lost (dkQueueIsInErrorState).
     bool Deko3DDeviceLost(RenderDevice *device);
     // banjo-nx (2026-10-21, Deko3DOptions::asyncVariants): a pipeline made while some of its variants were compiled in
@@ -1288,6 +1320,8 @@ namespace plume {
         // LostOdysseyRecomp's profile). Nothing on the CPU reads a descriptor after the epoch: the epoch only decides an
         // invalidate in the list being recorded, and the GPU sees the stores after the submission's system call.
         bool relaxedDescriptorCounters = true;
+        // banjo-nx (2026-11-21, banjo_deko3d_cached_commands): command memory CPU-cached, cleaned after FinishList.
+        bool cachedCommands = false;
     };
     // sasrt-nx (2026-11-08, Deko3DOptions::dataOnlyInvalidate): plume's own invalidate bit, above deko3d's flags.
     constexpr uint32_t Deko3DDataInvalidate = 1u << 30;

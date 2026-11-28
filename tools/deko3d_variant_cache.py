@@ -216,6 +216,12 @@ def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
     return out
 
 
+def generic_drops(cid):
+    """port 253 (rr6-nx, 2026-11-22): the constants plume_deko3d's genericDrops leaves out of a stage's generic
+    variant (the bools, 900, 901, 903-906, 909, 920-923, 929): keep the two lists the same."""
+    return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 929) or 920 <= cid <= 923
+
+
 # 2026-10-18: alpha functions (constant 903 = function + 1) assumed for a list pipeline that records none (a version 3
 # list, or a record converted from one): 8 (no alpha test) and 7 (>=, the alpha-to-coverage test at 0.5), the two the
 # Ryujinx runs saw 161 of 164 times, and 5 (>, 103 of the 183 variants run 47 compiled during play); the console builds
@@ -380,6 +386,12 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
             for s in made:
                 out.append((hashes, {**s, 926: plain | vs_mask}))
     return out
+
+
+def generic_drops(cid):
+    """port 253 (rr6-nx, 2026-11-22): the constants plume_deko3d's genericDrops leaves out of a stage's generic
+    variant (the bools, 900, 901, 903-906, 909, 920-923, 929): keep the two lists the same."""
+    return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 929) or 920 <= cid <= 923
 
 
 # port 44: pixel shader hash -> textureFetchMask & 0x7FFFFFFF, from the NRO's shader table (--plain-guess).
@@ -554,7 +566,12 @@ def main():
                 continue
             sspec = stage_spec(prefix, spec, vs_shader[0] if vs_shader else None,
                                ps_shader[0] if ps_shader else None, not no_ps)
-            for sspec in config_specs(prefix, shader[1], sspec):
+            sspecs = list(config_specs(prefix, shader[1], sspec))
+            if a.generic:
+                # port 253 (rr6-nx, 2026-11-22): with --generic, each pipeline's own generic variant too
+                sspecs += [g for g in ({k: v for k, v in s.items() if not generic_drops(k)} for s in sspecs)
+                           if g not in sspecs]
+            for sspec in sspecs:
                 defines = variant_defines(shader[1], sspec)
                 if (prefix, h, defines) in seen:
                     continue

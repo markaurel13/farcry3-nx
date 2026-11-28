@@ -40,7 +40,13 @@ enum Stage : uint32_t {
   kStageCount
 };
 
+#if defined(RENUT_DIAG_CENSUS_OFF)
+// banjo-nx (2026-11-20, BANJO_SWITCH_DIAG_CENSUS OFF, the Switch's default): no census in this build; every Scope and
+// check compiles away. blur_renut_diag_stage_census does nothing here.
+constexpr bool On() { return false; }
+#else
 bool On();  // blur_renut_diag_stage_census (banjo_renut_tuning.cpp), read once
+#endif
 
 struct Acc {
   std::atomic<uint64_t> ticks{0};

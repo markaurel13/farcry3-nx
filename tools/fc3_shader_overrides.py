@@ -23,12 +23,9 @@ def patch_0700fedd7f79bace(text: str) -> tuple[str, bool]:
         return text, False
     indent = m.group(1)
     replacement = (
-        f"{indent}// fc3-nx: 3-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
-        f"{indent}float3 fc3_pcf3 = float3(\n"
-        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(-1, -1)).x,\n"
-        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(0, 0)).x,\n"
-        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(1, 1)).x);\n"
-        f"{indent}r2.x = dot(float3(fc3_pcf3 >= r17.zzz), float3(0.33333334, 0.33333334, 0.33333334));\n"
+        f"{indent}// fc3-nx: 1-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
+        f"{indent}float fc3_pcf1 = tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(0, 0)).x;\n"
+        f"{indent}r2.x = (fc3_pcf1 >= r17.z) ? 1.0 : 0.0;\n"
     )
     return text[: m.start()] + replacement + text[m.end() :], True
 
@@ -95,30 +92,16 @@ def patch_pcf25_to_pcf5(text: str) -> tuple[str, int]:
         bid = patched_blocks
         patched_blocks += 1
 
-        # 1. Replace getWeights2D line: 3-tap PCF on first block (near cascade), 1-tap on subsequent blocks (far cascade)
+        # 1. Replace getWeights2D line with 1-tap PCF
         first_indent = ge_indices[0][1]
-        if bid == 0:
-            fetch_block = (
-                f"{indent}// fc3-nx: 3-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
-                f"{indent}{w_lhs} = float2(0.5, 0.5);\n"
-                f"{indent}float3 fc3_pcf3_{bid} = float3(\n"
-                f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(-1, -1)).x,\n"
-                f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(0, 0)).x,\n"
-                f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(1, 1)).x);\n"
-            )
-            cmp_expr = (
-                f"{first_indent}float fc3_pcf_{bid} = "
-                f"dot(float3(fc3_pcf3_{bid} >= {cmp_reg}.xxx), float3(0.33333334, 0.33333334, 0.33333334));\n"
-            )
-        else:
-            fetch_block = (
-                f"{indent}// fc3-nx: 1-tap PCF shadow filter (replaces 25-tap 5x5 PCF, far cascade)\n"
-                f"{indent}{w_lhs} = float2(0.5, 0.5);\n"
-                f"{indent}float fc3_pcf1_{bid} = tfetch2D({tex}, {samp}, {uv}, float2(0, 0)).x;\n"
-            )
-            cmp_expr = (
-                f"{first_indent}float fc3_pcf_{bid} = (fc3_pcf1_{bid} >= {cmp_reg}) ? 1.0 : 0.0;\n"
-            )
+        fetch_block = (
+            f"{indent}// fc3-nx: 1-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
+            f"{indent}{w_lhs} = float2(0.5, 0.5);\n"
+            f"{indent}float fc3_pcf1_{bid} = tfetch2D({tex}, {samp}, {uv}, float2(0, 0)).x;\n"
+        )
+        cmp_expr = (
+            f"{first_indent}float fc3_pcf_{bid} = (fc3_pcf1_{bid} >= {cmp_reg}) ? 1.0 : 0.0;\n"
+        )
         lines[i] = fetch_block
 
         # 2. Compute fc3_pcf right before the first '>=' line, and replace all '>=' lines
@@ -131,6 +114,26 @@ def patch_pcf25_to_pcf5(text: str) -> tuple[str, int]:
         i += 1
 
     return "".join(lines), patched_blocks
+
+
+FOLIAGE_S1_REPLACEMENTS = {
+    "ps_cf6f5b959518f711.hlsl": (
+        "r2.x = tfetch2D(s1_Texture2DDescriptorIndex, s1_SamplerDescriptorIndex, r3.yx, float2(0, 0)).x;",
+        "r2.x = 0.0; // fc3-nx: skip leaf gloss fetch (-50% TMU on 195 draws)",
+    ),
+    "ps_ded825a4c7ee7f6a.hlsl": (
+        "r2.yzw = tfetch2D(s1_Texture2DDescriptorIndex, s1_SamplerDescriptorIndex, r1.xy, float2(0, 0)).xyw;",
+        "r2.yzw = float3(0.0, 0.0, 0.0); // fc3-nx: skip foliage normal/spec fetch (-50% TMU)",
+    ),
+}
+
+
+def patch_foliage_s1(text: str, low_name: str) -> tuple[str, bool]:
+    """Skip secondary gloss/normal texture fetch in heavy foliage G-buffer shaders."""
+    pair = FOLIAGE_S1_REPLACEMENTS.get(low_name)
+    if not pair or pair[0] not in text:
+        return text, False
+    return text.replace(pair[0], pair[1], 1), True
 
 
 def main() -> int:
@@ -147,12 +150,20 @@ def main() -> int:
         path = os.path.join(hlsl_dir, name)
         with open(path, "r", encoding="utf-8") as f:
             src = f.read()
-        if low == "ps_0700fedd7f79bace.hlsl":
+        if low in FOLIAGE_S1_REPLACEMENTS:
+            patched, ok = patch_foliage_s1(src, low)
+            if ok:
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(patched)
+                print(f"fc3_shader_overrides: skipped secondary s1 fetch in {name}")
+            else:
+                print(f"fc3_shader_overrides: WARNING foliage s1 pattern not found in {name}", file=sys.stderr)
+        elif low == "ps_0700fedd7f79bace.hlsl":
             patched, ok = patch_0700fedd7f79bace(src)
             if ok:
                 with open(path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(patched)
-                print(f"fc3_shader_overrides: simplified 25-tap PCF -> 3-tap PCF in {name}")
+                print(f"fc3_shader_overrides: simplified 25-tap PCF -> 1-tap PCF in {name}")
             else:
                 print(f"fc3_shader_overrides: WARNING pattern not found in {name}", file=sys.stderr)
         elif "getWeights2D(" in src:
@@ -160,7 +171,7 @@ def main() -> int:
             if count > 0:
                 with open(path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(patched)
-                print(f"fc3_shader_overrides: simplified {count}x 25-tap PCF -> 3+1-tap PCF in {name}")
+                print(f"fc3_shader_overrides: simplified {count}x 25-tap PCF -> 1-tap PCF in {name}")
     return 0
 
 

@@ -117,6 +117,7 @@ void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_
 // arena instead of a copy of the stream's vector, a heap allocation per fill).
 void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 host_stride, const u8 *guest,
                      u32 guest_stride, u32 vertex_count, u32 endian, u8 *host);
+void WarmupVertexConversion();
 
 const char *UsageSemantic(u8 usage);
 

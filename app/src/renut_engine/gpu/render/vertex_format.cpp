@@ -840,6 +840,13 @@ bool ElementAllFinite(const u8 *src, u32 src_stride, u32 count, u32 endian) {
 
 } // namespace
 
+void WarmupVertexConversion() {
+  (void)PackedComponentTables();
+#if defined(__aarch64__)
+  (void)Neon16Exact();
+#endif
+}
+
 void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_stride,
                      u32 vertex_count, u32 endian, u8 *host) {
   ConvertVertices(stream.elements.data(), u32(stream.elements.size()), stream.host_stride, guest, guest_stride,

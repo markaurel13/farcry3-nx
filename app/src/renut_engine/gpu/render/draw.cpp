@@ -10196,45 +10196,89 @@ static size_t GuestReadablePrefix(const u8 *p, size_t len) {
   return done;
 }
 
+struct DiagFillStat {
+  uintptr_t guest = 0;
+  u32 count = 0;
+  u32 stride = 0;
+  u32 host_stride = 0;
+  u32 elems = 0;
+  bool cacheable = false;
+  u32 hits = 0;
+  uint64_t host_bytes = 0;
+};
+DiagFillStat g_diag_fills[8] = {};
+uint64_t g_diag_fill_count = 0, g_diag_fill_bytes = 0, g_diag_fill_cacheable = 0, g_diag_fill_dynamic = 0;
+
 void FlushVertexFillsLocked() {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kFlushFills);
   ++g_flush_serial;  // banjo-nx: banjo_renut_exact_streams' intervals
   banjo::renut_gpu::CountKick();
   static uint32_t unreadable_logged = 0;  // dishonored-nx (2026-10-30; port 101)
   for (const PendingStreamFill &f : g_stream_fills) {
+    const uint64_t hbytes = uint64_t(f.count) * f.host_stride;
+    ++g_diag_fill_count;
+    g_diag_fill_bytes += hbytes;
+    if (f.cacheable)
+      ++g_diag_fill_cacheable;
+    else
+      ++g_diag_fill_dynamic;
+    const uintptr_t gaddr = reinterpret_cast<uintptr_t>(f.guest);
+    int slot = -1, min_slot = 0;
+    for (int i = 0; i < 8; ++i) {
+      if (g_diag_fills[i].guest == gaddr && g_diag_fills[i].count == f.count &&
+          g_diag_fills[i].stride == f.stride && g_diag_fills[i].host_stride == f.host_stride) {
+        slot = i;
+        break;
+      }
+      if (g_diag_fills[i].host_bytes < g_diag_fills[min_slot].host_bytes)
+        min_slot = i;
+    }
+    if (slot >= 0) {
+      ++g_diag_fills[slot].hits;
+      g_diag_fills[slot].host_bytes += hbytes;
+      g_diag_fills[slot].cacheable = f.cacheable;
+    } else if (hbytes > g_diag_fills[min_slot].host_bytes / 4) {
+      g_diag_fills[min_slot] = {gaddr, f.count, f.stride, f.host_stride, f.element_count, f.cacheable, 1, hbytes};
+    }
     // dishonored-nx (2026-10-30/31; port 101): a range with an uncommitted page: the vertices before the first such page
     // convert, the rest are zeros, and the stream is not cached.
-    const size_t bytes = size_t(f.count) * f.stride;
-    const size_t readable = GuestReadablePrefix(f.guest, bytes);
-    if (readable < bytes) [[unlikely]] {
-      const u32 good = f.stride ? u32(readable / f.stride) : 0u;
-      if (unreadable_logged < 16) {
-        ++unreadable_logged;
-        const u8 *pbase = detail::GuestPhysicalBase();
-        const u8 *vbase = detail::GuestVirtualBase();
-        const bool physical = f.guest >= pbase && uint64_t(f.guest - pbase) < 0x20000000ull;
-        const bool virt = !physical && f.guest >= vbase && uint64_t(f.guest - vbase) < 0x100000000ull;
-        RGPU_WARN("[streams] vertex stream {} bytes (guest {} {:08X}) not committed in guest memory past {} bytes: {} of "
-                  "{} vertices converted, the rest zeros (dishonored_renut_vertex_readable_check)",
-                  bytes, physical ? "physical" : (virt ? "virtual" : "?"),
-                  physical ? uint32_t(f.guest - pbase) : (virt ? uint32_t(f.guest - vbase) : 0u), readable, good,
-                  f.count);
+    {
+      ::renut::gpu::census::Scope conv_scope(::renut::gpu::census::kFlushConvert);
+      const size_t bytes = size_t(f.count) * f.stride;
+      const size_t readable = GuestReadablePrefix(f.guest, bytes);
+      if (readable < bytes) [[unlikely]] {
+        const u32 good = f.stride ? u32(readable / f.stride) : 0u;
+        if (unreadable_logged < 16) {
+          ++unreadable_logged;
+          const u8 *pbase = detail::GuestPhysicalBase();
+          const u8 *vbase = detail::GuestVirtualBase();
+          const bool physical = f.guest >= pbase && uint64_t(f.guest - pbase) < 0x20000000ull;
+          const bool virt = !physical && f.guest >= vbase && uint64_t(f.guest - vbase) < 0x100000000ull;
+          RGPU_WARN("[streams] vertex stream {} bytes (guest {} {:08X}) not committed in guest memory past {} bytes: {} of "
+                    "{} vertices converted, the rest zeros (dishonored_renut_vertex_readable_check)",
+                    bytes, physical ? "physical" : (virt ? "virtual" : "?"),
+                    physical ? uint32_t(f.guest - pbase) : (virt ? uint32_t(f.guest - vbase) : 0u), readable, good,
+                    f.count);
+        }
+        if (good)
+          ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, f.guest, f.stride,
+                          good, f.endian, f.host);
+        std::memset(f.host + size_t(good) * f.host_stride, 0, size_t(f.count - good) * f.host_stride);
+        continue;
       }
-      if (good)
-        ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, f.guest, f.stride,
-                        good, f.endian, f.host);
-      std::memset(f.host + size_t(good) * f.host_stride, 0, size_t(f.count - good) * f.host_stride);
-      continue;
+      if (::renut::gpu::host_batch::CensusOn())  // blur-nx (2026-11-18, the census's #12): the range fills at the kick
+        ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kConvertRangeBytes, hbytes);
+      ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, f.guest, f.stride,
+                      f.count, f.endian, f.host);
     }
-    if (::renut::gpu::host_batch::CensusOn())  // blur-nx (2026-11-18, the census's #12): the range fills at the kick
-      ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kConvertRangeBytes, uint64_t(f.count) * f.host_stride);
-    ConvertVertices(g_fill_elements.data() + f.first_element, f.element_count, f.host_stride, f.guest, f.stride,
-                    f.count, f.endian, f.host);
     static const bool redeem = REXCVAR_GET(banjo_renut_stream_redeem);  // port 145 (tw2de_nx's), on by default
-    if (f.cacheable)
-      TrackConvertedStream(f);
-    else if (redeem && f.stride)
-      RedeemQuietStream(f);
+    if (f.cacheable || (redeem && f.stride)) {
+      ::renut::gpu::census::Scope track_scope(::renut::gpu::census::kFlushTrack);
+      if (f.cacheable)
+        TrackConvertedStream(f);
+      else
+        RedeemQuietStream(f);
+    }
   }
   g_stream_fills.clear();
   g_fill_elements.clear();
@@ -15125,6 +15169,18 @@ std::string WholeBuffersReport() {
                            shadows.empty() ? "" : "\n", ShadowCullIndices(), g_shadow_culled, g_shadow_culled_indices);
     g_shadow_culled = g_shadow_culled_indices = 0;
   }
+  std::string flush_diag = fmt::format(
+      "\n[flushfills] {} fills ({:.1f} MB host; cacheable {}, dynamic {}); top:",
+      g_diag_fill_count, double(g_diag_fill_bytes) / 1048576.0, g_diag_fill_cacheable, g_diag_fill_dynamic);
+  for (int i = 0; i < 8; ++i) {
+    if (!g_diag_fills[i].host_bytes)
+      continue;
+    const auto &d = g_diag_fills[i];
+    flush_diag += fmt::format(" [{:x} v={} s={}->{} e={} c={} hits={} {:.1f}MB]", d.guest, d.count, d.stride,
+                              d.host_stride, d.elems, int(d.cacheable), d.hits, double(d.host_bytes) / 1048576.0);
+  }
+  std::memset(g_diag_fills, 0, sizeof(g_diag_fills));
+  g_diag_fill_count = g_diag_fill_bytes = g_diag_fill_cacheable = g_diag_fill_dynamic = 0;
   return objects + "\n" + fetch_cache + "\n" + geometry + "\n" + (extents.empty() ? std::string() : extents + "\n") +
          (shadows.empty() ? std::string() : shadows + "\n") +
          fmt::format("mesh objects (banjo_renut_mesh_objects, A/B 42): {} draws answered ({} after proving their "
@@ -15139,7 +15195,7 @@ std::string WholeBuffersReport() {
                      whole, range, 100.0 * double(whole) / double(whole + range), base_draws, merged_draws, merged_ops, fetch_fill_mb, fetch_fill_count, fetch_fill_max, fetch_fill_large_mb, fmk, fmc, fmd, fetch_kept, literals_resident,
                      double(g_stream_cache_bytes) / 1048576.0, made_mb, dropped_mb, w[0], w[1], w[2], w[3], w[4], w[5],
                      w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13]) +
-         KindWhyReport();
+         KindWhyReport() + flush_diag;
 }
 
 std::string RepeatCensusReport() {

@@ -48,6 +48,8 @@ enum Stage : uint32_t {
   kPipelineSetup,  // FastRenderState + SpecKeep + FastPipeline
   kGatherTargets,  // GatherTargets + HandOverBeforeDrawLocked
   kFlushCopy,      // FlushVertexFillsLocked copy_fills loop
+  kFlushConvert,   // FlushVertexFillsLocked ConvertVertices + GuestReadablePrefix
+  kFlushTrack,     // FlushVertexFillsLocked TrackConvertedStream + RedeemQuietStream
   kStageCount
 };
 

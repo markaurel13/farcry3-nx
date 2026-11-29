@@ -1307,7 +1307,7 @@ std::string Report(double seconds) {
       "WholeGeometryTry", "host draw", "CardsProve", "Upload", "RefreshBindingLocked", "ResolveTargetsLocked",
       "render items", "NewOp", "BeginCommandBuffer fence", "FlushFills", "KickLocked",
       "Replay", "Present", "FlushTex", "PrepGeo", "DescribeFetch", "UploadFetch", "PipelineSetup",
-      "GatherTargets", "FlushCopy"};
+      "GatherTargets", "FlushCopy", "FlushConvert", "FlushTrack"};
 #if defined(__SWITCH__)
   const double tick_ms = 1000.0 / double(armGetSystemTickFreq());
 #else

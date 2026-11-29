@@ -6450,6 +6450,21 @@ bool WholeCopyFits(uint64_t bytes) {
   return g_stream_cache_bytes + bytes <= banjo::renut_gpu::StreamCacheMaxBytes(kStreamCacheMaxBytes) + over;
 }
 
+struct WholeWrittenMemo {
+  const u8 *guest = nullptr;
+  u32 count = 0;
+  u32 stride = 0;
+  uint64_t flush_serial = 0;
+  bool dynamic = false;
+};
+constexpr u32 kWholeWrittenMemoBits = 7;  // 128 slots (~3 KB in L1)
+WholeWrittenMemo g_whole_written_memo[1u << kWholeWrittenMemoBits];
+
+inline WholeWrittenMemo &WholeWrittenSlot(const u8 *guest) {
+  const uintptr_t p = reinterpret_cast<uintptr_t>(guest);
+  return g_whole_written_memo[((p >> 6) * 0x9E3779B97F4A7C15ull) >> (64 - kWholeWrittenMemoBits)];
+}
+
 CachedStream *WholeStreamCopy(const StreamKey &key, const HostVertexStream &hs) {
   WholeLastStream &last = g_whole_last_stream[key.stream % kMaxVertexStreams];
   if (!last.c || !(last.key == key))
@@ -6459,12 +6474,18 @@ CachedStream *WholeStreamCopy(const StreamKey &key, const HostVertexStream &hs) 
   c.whole = true;  // banjo-nx (2026-10-28): the answers, mesh objects and last pointers that may hold it
   if (c.copy)
     return ProveStreamCopy(key, c) ? &c : WholeMiss<CachedStream>(kWhyStreamDropped);
-  if (c.dynamic || !banjo::renut_gpu::StoreCardsOn() || !banjo::renut_gpu::ExactStreamsOn())
+  if (c.dynamic || !banjo::renut_gpu::StoreCardsOn() || !banjo::renut_gpu::ExactStreamsOn()) {
+    WholeWrittenSlot(key.guest) = {key.guest, key.count, key.stride, g_flush_serial, true};
     return WholeMiss<CachedStream>(kWhyStreamDynamic);
-  if (c.whole_seen == g_flush_serial)
+  }
+  if (c.whole_seen == g_flush_serial) {
+    WholeWrittenSlot(key.guest) = {key.guest, key.count, key.stride, g_flush_serial, false};
     return WholeMiss<CachedStream>(kWhyStreamWritten);
-  if (!WholeRangeHeld(key.guest, size_t(key.count) * key.stride, c.whole_seen))
+  }
+  if (!WholeRangeHeld(key.guest, size_t(key.count) * key.stride, c.whole_seen)) {
+    WholeWrittenSlot(key.guest) = {key.guest, key.count, key.stride, g_flush_serial, false};
     return WholeMiss<CachedStream>(kWhyStreamWritten);
+  }
   const u32 bytes = key.count * hs.host_stride;
   if (!WholeCopyFits(bytes)) {
     ++g_stream_cache_refused;
@@ -7102,6 +7123,12 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
     }
     if (!src.data || !src.stride || !src.vertex_count || uint64_t(base) >= src.vertex_count)
       return WholeMiss<void>(kWhyStreamSource) != nullptr;
+    {
+      const WholeWrittenMemo &wm = WholeWrittenSlot(src.data);
+      if (wm.guest == src.data && wm.count == src.vertex_count && wm.stride == src.stride &&
+          wm.flush_serial == g_flush_serial)
+        return WholeMiss<void>(wm.dynamic ? kWhyStreamDynamic : kWhyStreamWritten) != nullptr;
+    }
     if (exports_pending) {
       const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
       if (PendingExportSlotsMemo(kExportAnswerFetch + ((fetch_index - 64) & 31),
@@ -10201,7 +10228,7 @@ static size_t GuestReadablePrefix(const u8 *p, size_t len) {
 }
 
 REXCVAR_DEFINE_BOOL(fc3_parallel_vertex_convert, true, "Banjo/Renut",
-                    "Parallelize FlushVertexFillsLocked ConvertVertices across worker threads");
+                    "Parallelize FlushVertexFillsLocked ConvertVertices across core-pinned worker threads");
 
 struct DiagFillStat {
   uintptr_t guest = 0;
@@ -10234,7 +10261,10 @@ public:
   FlushConvertPool() {
     WarmupVertexConversion();
     for (uint32_t w = 0; w < kWorkers; ++w) {
-      workers_[w] = std::thread([this]() { WorkerLoop(); });
+      workers_[w] = std::thread([this, w]() {
+        banjo::renut_gpu::OnCopyHelperStart(w);
+        WorkerLoop();
+      });
     }
   }
 
@@ -10261,8 +10291,11 @@ public:
     }
     cv_.notify_all();
     Drain();
-    while (active_.load(std::memory_order_acquire) != 0)
-      std::this_thread::yield();
+    while (active_.load(std::memory_order_acquire) != 0) {
+#if defined(__aarch64__)
+      __asm__ __volatile__("yield" ::: "memory");
+#endif
+    }
   }
 
 private:
@@ -10364,7 +10397,7 @@ void FlushVertexFillsLocked() {
           ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kConvertRangeBytes, hbytes);
       }
     }
-    if (parallel_convert && fill_count >= 2 && total_host_bytes >= 16384u) {
+    if (parallel_convert && fill_count >= 2 && total_host_bytes >= 32768u) {
       static FlushConvertPool pool;
       pool.Run(fill_count);
     } else {

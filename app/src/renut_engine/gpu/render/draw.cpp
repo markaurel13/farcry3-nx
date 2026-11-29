@@ -10349,29 +10349,31 @@ void FlushVertexFillsLocked() {
     for (size_t i = 0; i < fill_count; ++i) {
       const PendingStreamFill &f = g_stream_fills[i];
       const uint64_t hbytes = uint64_t(f.count) * f.host_stride;
-      ++g_diag_fill_count;
-      g_diag_fill_bytes += hbytes;
-      if (f.cacheable)
-        ++g_diag_fill_cacheable;
-      else
-        ++g_diag_fill_dynamic;
-      const uintptr_t gaddr = reinterpret_cast<uintptr_t>(f.guest);
-      int slot = -1, min_slot = 0;
-      for (int s = 0; s < 8; ++s) {
-        if (g_diag_fills[s].guest == gaddr && g_diag_fills[s].count == f.count &&
-            g_diag_fills[s].stride == f.stride && g_diag_fills[s].host_stride == f.host_stride) {
-          slot = s;
-          break;
+      if (::renut::gpu::census::On()) {
+        ++g_diag_fill_count;
+        g_diag_fill_bytes += hbytes;
+        if (f.cacheable)
+          ++g_diag_fill_cacheable;
+        else
+          ++g_diag_fill_dynamic;
+        const uintptr_t gaddr = reinterpret_cast<uintptr_t>(f.guest);
+        int slot = -1, min_slot = 0;
+        for (int s = 0; s < 8; ++s) {
+          if (g_diag_fills[s].guest == gaddr && g_diag_fills[s].count == f.count &&
+              g_diag_fills[s].stride == f.stride && g_diag_fills[s].host_stride == f.host_stride) {
+            slot = s;
+            break;
+          }
+          if (g_diag_fills[s].host_bytes < g_diag_fills[min_slot].host_bytes)
+            min_slot = s;
         }
-        if (g_diag_fills[s].host_bytes < g_diag_fills[min_slot].host_bytes)
-          min_slot = s;
-      }
-      if (slot >= 0) {
-        ++g_diag_fills[slot].hits;
-        g_diag_fills[slot].host_bytes += hbytes;
-        g_diag_fills[slot].cacheable = f.cacheable;
-      } else if (hbytes > g_diag_fills[min_slot].host_bytes / 4) {
-        g_diag_fills[min_slot] = {gaddr, f.count, f.stride, f.host_stride, f.element_count, f.cacheable, 1, hbytes};
+        if (slot >= 0) {
+          ++g_diag_fills[slot].hits;
+          g_diag_fills[slot].host_bytes += hbytes;
+          g_diag_fills[slot].cacheable = f.cacheable;
+        } else if (hbytes > g_diag_fills[min_slot].host_bytes / 4) {
+          g_diag_fills[min_slot] = {gaddr, f.count, f.stride, f.host_stride, f.element_count, f.cacheable, 1, hbytes};
+        }
       }
       const size_t bytes = size_t(f.count) * f.stride;
       const size_t readable = GuestReadablePrefix(f.guest, bytes);
@@ -15307,18 +15309,21 @@ std::string WholeBuffersReport() {
                            shadows.empty() ? "" : "\n", ShadowCullIndices(), g_shadow_culled, g_shadow_culled_indices);
     g_shadow_culled = g_shadow_culled_indices = 0;
   }
-  std::string flush_diag = fmt::format(
-      "\n[flushfills] {} fills ({:.1f} MB host; cacheable {}, dynamic {}); top:",
-      g_diag_fill_count, double(g_diag_fill_bytes) / 1048576.0, g_diag_fill_cacheable, g_diag_fill_dynamic);
-  for (int i = 0; i < 8; ++i) {
-    if (!g_diag_fills[i].host_bytes)
-      continue;
-    const auto &d = g_diag_fills[i];
-    flush_diag += fmt::format(" [{:x} v={} s={}->{} e={} c={} hits={} {:.1f}MB]", d.guest, d.count, d.stride,
-                              d.host_stride, d.elems, int(d.cacheable), d.hits, double(d.host_bytes) / 1048576.0);
+  std::string flush_diag;
+  if (::renut::gpu::census::On()) {
+    flush_diag = fmt::format(
+        "\n[flushfills] {} fills ({:.1f} MB host; cacheable {}, dynamic {}); top:",
+        g_diag_fill_count, double(g_diag_fill_bytes) / 1048576.0, g_diag_fill_cacheable, g_diag_fill_dynamic);
+    for (int i = 0; i < 8; ++i) {
+      if (!g_diag_fills[i].host_bytes)
+        continue;
+      const auto &d = g_diag_fills[i];
+      flush_diag += fmt::format(" [{:x} v={} s={}->{} e={} c={} hits={} {:.1f}MB]", d.guest, d.count, d.stride,
+                                d.host_stride, d.elems, int(d.cacheable), d.hits, double(d.host_bytes) / 1048576.0);
+    }
+    std::memset(g_diag_fills, 0, sizeof(g_diag_fills));
+    g_diag_fill_count = g_diag_fill_bytes = g_diag_fill_cacheable = g_diag_fill_dynamic = 0;
   }
-  std::memset(g_diag_fills, 0, sizeof(g_diag_fills));
-  g_diag_fill_count = g_diag_fill_bytes = g_diag_fill_cacheable = g_diag_fill_dynamic = 0;
   return objects + "\n" + fetch_cache + "\n" + geometry + "\n" + (extents.empty() ? std::string() : extents + "\n") +
          (shadows.empty() ? std::string() : shadows + "\n") +
          fmt::format("mesh objects (banjo_renut_mesh_objects, A/B 42): {} draws answered ({} after proving their "

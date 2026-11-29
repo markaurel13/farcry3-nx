@@ -938,11 +938,10 @@ if(WIN32)
     target_link_options(renut PRIVATE "LINKER:/DEBUG:FULL")
 endif()
 
-# Temporarily disabled for FC3 Render Thread stage census measurement:
-# if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_DIAG_CENSUS)
-#     target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_DIAG_CENSUS_OFF)
-#     target_compile_definitions(renut PRIVATE RENUT_DIAG_CENSUS_OFF)
-# endif()
+if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_DIAG_CENSUS)
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_DIAG_CENSUS_OFF)
+    target_compile_definitions(renut PRIVATE RENUT_DIAG_CENSUS_OFF)
+endif()
 
 if(REXGLUE_PLATFORM_SWITCH AND BANJO_SWITCH_RENUT_DEBUG_INFO)
     target_compile_options(banjo_renut_gpu PRIVATE -g)

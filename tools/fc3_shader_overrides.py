@@ -23,9 +23,15 @@ def patch_0700fedd7f79bace(text: str) -> tuple[str, bool]:
         return text, False
     indent = m.group(1)
     replacement = (
-        f"{indent}// fc3-nx: 1-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
-        f"{indent}float fc3_pcf1 = tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(0, 0)).x;\n"
-        f"{indent}r2.x = (fc3_pcf1 >= r17.z) ? 1.0 : 0.0;\n"
+        f"{indent}// fc3-nx: 5-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
+        f"{indent}float4 fc3_pcf4 = float4(\n"
+        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(-1, -1)).x,\n"
+        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(1, -1)).x,\n"
+        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(-1, 1)).x,\n"
+        f"{indent}    tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(1, 1)).x);\n"
+        f"{indent}float fc3_pcfC = tfetch2D(s7_Texture2DDescriptorIndex, s7_SamplerDescriptorIndex, r17.xy, float2(0, 0)).x;\n"
+        f"{indent}float fc3_sum5 = dot(float4(fc3_pcf4 >= r17.zzzz), float4(1.0, 1.0, 1.0, 1.0)) + ((fc3_pcfC >= r17.z) ? 1.0 : 0.0);\n"
+        f"{indent}r2.x = fc3_sum5 * 0.2;\n"
     )
     return text[: m.start()] + replacement + text[m.end() :], True
 
@@ -92,48 +98,35 @@ def patch_pcf25_to_pcf5(text: str) -> tuple[str, int]:
         bid = patched_blocks
         patched_blocks += 1
 
-        # 1. Replace getWeights2D line with 1-tap PCF
-        first_indent = ge_indices[0][1]
+        # 1. Replace getWeights2D line with float2(0.5, 0.5) + 5 tfetch2D samples
         fetch_block = (
-            f"{indent}// fc3-nx: 1-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
+            f"{indent}// fc3-nx: 5-tap PCF shadow filter (replaces 25-tap 5x5 PCF)\n"
             f"{indent}{w_lhs} = float2(0.5, 0.5);\n"
-            f"{indent}float fc3_pcf1_{bid} = tfetch2D({tex}, {samp}, {uv}, float2(0, 0)).x;\n"
-        )
-        cmp_expr = (
-            f"{first_indent}float fc3_pcf_{bid} = (fc3_pcf1_{bid} >= {cmp_reg}) ? 1.0 : 0.0;\n"
+            f"{indent}float4 fc3_pcf4_{bid} = float4(\n"
+            f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(-1, -1)).x,\n"
+            f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(1, -1)).x,\n"
+            f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(-1, 1)).x,\n"
+            f"{indent}    tfetch2D({tex}, {samp}, {uv}, float2(1, 1)).x);\n"
+            f"{indent}float fc3_pcfC_{bid} = tfetch2D({tex}, {samp}, {uv}, float2(0, 0)).x;\n"
         )
         lines[i] = fetch_block
 
-        # 2. Compute fc3_pcf right before the first '>=' line, and replace all '>=' lines
+        # 2. Compute fc3_pcf5 right before the first '>=' line, and replace all '>=' lines
+        first_ge_idx, first_indent, _, _ = ge_indices[0]
+        cmp_expr = (
+            f"{first_indent}float fc3_pcf5_{bid} = "
+            f"(dot(float4(fc3_pcf4_{bid} >= {cmp_reg}.xxxx), float4(1.0, 1.0, 1.0, 1.0)) + "
+            f"((fc3_pcfC_{bid} >= {cmp_reg}) ? 1.0 : 0.0)) * 0.2;\n"
+        )
         for idx_pos, (ln_idx, g_indent, dst, _) in enumerate(ge_indices):
             prefix = cmp_expr if idx_pos == 0 else ""
-            lines[ln_idx] = f"{prefix}{g_indent}{dst} = fc3_pcf_{bid};\n"
+            lines[ln_idx] = f"{prefix}{g_indent}{dst} = fc3_pcf5_{bid};\n"
 
         # 3. Remove the 25 tfetch2D lines
         del lines[i + 1 : i + 26]
         i += 1
 
     return "".join(lines), patched_blocks
-
-
-FOLIAGE_S1_REPLACEMENTS = {
-    "ps_cf6f5b959518f711.hlsl": (
-        "r2.x = tfetch2D(s1_Texture2DDescriptorIndex, s1_SamplerDescriptorIndex, r3.yx, float2(0, 0)).x;",
-        "r2.x = 0.0; // fc3-nx: skip leaf gloss fetch (-50% TMU on 195 draws)",
-    ),
-    "ps_ded825a4c7ee7f6a.hlsl": (
-        "r2.yzw = tfetch2D(s1_Texture2DDescriptorIndex, s1_SamplerDescriptorIndex, r1.xy, float2(0, 0)).xyw;",
-        "r2.yzw = float3(0.0, 0.0, 0.0); // fc3-nx: skip foliage normal/spec fetch (-50% TMU)",
-    ),
-}
-
-
-def patch_foliage_s1(text: str, low_name: str) -> tuple[str, bool]:
-    """Skip secondary gloss/normal texture fetch in heavy foliage G-buffer shaders."""
-    pair = FOLIAGE_S1_REPLACEMENTS.get(low_name)
-    if not pair or pair[0] not in text:
-        return text, False
-    return text.replace(pair[0], pair[1], 1), True
 
 
 def main() -> int:
@@ -150,20 +143,12 @@ def main() -> int:
         path = os.path.join(hlsl_dir, name)
         with open(path, "r", encoding="utf-8") as f:
             src = f.read()
-        if low in FOLIAGE_S1_REPLACEMENTS:
-            patched, ok = patch_foliage_s1(src, low)
-            if ok:
-                with open(path, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(patched)
-                print(f"fc3_shader_overrides: skipped secondary s1 fetch in {name}")
-            else:
-                print(f"fc3_shader_overrides: WARNING foliage s1 pattern not found in {name}", file=sys.stderr)
-        elif low == "ps_0700fedd7f79bace.hlsl":
+        if low == "ps_0700fedd7f79bace.hlsl":
             patched, ok = patch_0700fedd7f79bace(src)
             if ok:
                 with open(path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(patched)
-                print(f"fc3_shader_overrides: simplified 25-tap PCF -> 1-tap PCF in {name}")
+                print(f"fc3_shader_overrides: simplified 25-tap PCF -> 5-tap PCF in {name}")
             else:
                 print(f"fc3_shader_overrides: WARNING pattern not found in {name}", file=sys.stderr)
         elif "getWeights2D(" in src:
@@ -171,7 +156,7 @@ def main() -> int:
             if count > 0:
                 with open(path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(patched)
-                print(f"fc3_shader_overrides: simplified {count}x 25-tap PCF -> 1-tap PCF in {name}")
+                print(f"fc3_shader_overrides: simplified {count}x 25-tap PCF -> 5-tap PCF in {name}")
     return 0
 
 
